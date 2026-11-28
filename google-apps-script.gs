@@ -1,4 +1,5 @@
 const SHEET_NAME = "Signups";
+const CLUBYCLUB_BACKEND_RELEASE = "applications-messaging-v1";
 const CLUBYCLUB_OPS_EMAIL = "clubyclub.ops@gmail.com";
 const ALLOWED_INTENTS = ["waitlist", "create_club", "find_role"];
 const ALLOWED_ROLES = ["Vice President", "Treasurer", "Secretary", "Marketing Officer", "President", "Other"];
@@ -17,7 +18,7 @@ const SHEET_HEADERS = [
 function doGet(event) {
   const action = String(event && event.parameter && event.parameter.action || "").trim();
   if (action === "roles_list") return handleRolesList();
-  return jsonResponse({ ok: true, service: "clubyclub-signups" });
+  return jsonResponse({ ok: true, service: "clubyclub-signups", release: CLUBYCLUB_BACKEND_RELEASE });
 }
 
 // Run this once from the Apps Script editor after adding email confirmations.

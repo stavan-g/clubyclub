@@ -70,7 +70,7 @@ jobs:
             if [ -n "$changed" ]; then mode=deploy; fi
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Check connection or deploy
+      - name: ${{ steps.mode.outputs.mode == 'deploy' && 'Publish and verify live backend' || 'Check Google connection only' }}
         if: steps.auth.outputs.ready == 'true'
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
