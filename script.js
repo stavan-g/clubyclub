@@ -1,93 +1,37 @@
-const header = document.querySelector('[data-header]');
 const menuToggle = document.querySelector('[data-menu-toggle]');
 const mobileMenu = document.querySelector('[data-mobile-menu]');
-const year = document.querySelector('[data-year]');
-
-year.textContent = new Date().getFullYear();
-
-window.addEventListener('scroll', () => {
-  header.classList.toggle('scrolled', window.scrollY > 24);
-}, { passive: true });
-
+document.querySelector('[data-year]').textContent = new Date().getFullYear();
+function closeMenu() {
+  menuToggle.setAttribute('aria-expanded', 'false');
+  menuToggle.setAttribute('aria-label', 'Open menu');
+  mobileMenu.hidden = true;
+}
 menuToggle.addEventListener('click', () => {
-  const isOpen = menuToggle.getAttribute('aria-expanded') === 'true';
-  menuToggle.setAttribute('aria-expanded', String(!isOpen));
-  menuToggle.setAttribute('aria-label', isOpen ? 'Open menu' : 'Close menu');
-  mobileMenu.classList.toggle('open', !isOpen);
-  document.body.classList.toggle('menu-open', !isOpen);
+  const open = menuToggle.getAttribute('aria-expanded') !== 'true';
+  menuToggle.setAttribute('aria-expanded', String(open));
+  menuToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  mobileMenu.hidden = !open;
 });
-
-mobileMenu.querySelectorAll('a').forEach((link) => {
-  link.addEventListener('click', () => {
-    menuToggle.setAttribute('aria-expanded', 'false');
-    menuToggle.setAttribute('aria-label', 'Open menu');
-    mobileMenu.classList.remove('open');
-    document.body.classList.remove('menu-open');
-  });
+mobileMenu.querySelectorAll('a').forEach((link) => link.addEventListener('click', closeMenu));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !mobileMenu.hidden) { closeMenu(); menuToggle.focus(); }
 });
-
-const revealObserver = new IntersectionObserver((entries, observer) => {
-  entries.forEach((entry) => {
-    if (entry.isIntersecting) {
-      entry.target.classList.add('in-view');
-      observer.unobserve(entry.target);
-    }
-  });
-}, { threshold: 0.13 });
-
-document.querySelectorAll('.reveal').forEach((element) => revealObserver.observe(element));
-
-const filterButtons = document.querySelectorAll('[data-filter]');
-const roleRows = document.querySelectorAll('[data-category]');
-
-filterButtons.forEach((button) => {
-  button.addEventListener('click', () => {
-    filterButtons.forEach((item) => {
-      item.classList.remove('active');
-      item.setAttribute('aria-selected', 'false');
-    });
-
-    button.classList.add('active');
-    button.setAttribute('aria-selected', 'true');
-    const filter = button.dataset.filter;
-
-    roleRows.forEach((row) => {
-      row.classList.toggle('is-hidden', filter !== 'all' && row.dataset.category !== filter);
-    });
-  });
-});
-
+window.matchMedia('(min-width: 801px)').addEventListener('change', closeMenu);
 const personaButtons = document.querySelectorAll('[data-persona]');
 const emailInput = document.querySelector('#email');
 const roleChoice = document.querySelector('[data-role-choice]');
 const roleSelect = document.querySelector('#role');
-
 function setPersona(persona) {
-  personaButtons.forEach((item) => item.classList.toggle('active', item.dataset.persona === persona));
-  emailInput.placeholder = 'you@example.com';
+  personaButtons.forEach((button) => {
+    const active = button.dataset.persona === persona;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
   roleChoice.hidden = persona !== 'find_role';
   roleSelect.required = persona === 'find_role';
-
   if (persona !== 'find_role') roleSelect.value = '';
 }
-
-personaButtons.forEach((button) => {
-  button.addEventListener('click', () => {
-    setPersona(button.dataset.persona);
-  });
-});
-
-document.querySelector('[data-profile-cta]').addEventListener('click', () => {
-  document.querySelector('#roles').scrollIntoView({ behavior: 'smooth' });
-});
-
-document.querySelectorAll('[data-role-cta]').forEach((button) => {
-  button.addEventListener('click', () => {
-    setPersona('find_role');
-    roleSelect.value = button.dataset.role;
-    document.querySelector('#join').scrollIntoView({ behavior: 'smooth' });
-  });
-});
+personaButtons.forEach((button) => button.addEventListener('click', () => setPersona(button.dataset.persona)));
 
 const signupForm = document.querySelector('[data-signup-form]');
 const toast = document.querySelector('[data-toast]');
@@ -98,7 +42,10 @@ const submitButton = document.querySelector('[data-submit-button]');
 let toastTimer;
 
 function showToast({ title, message, error = false }) {
-  toastIcon.textContent = error ? '!' : '✓';
+  toastIcon.textContent = error ? '!' : '';
+  const status = document.querySelector('[data-signup-message]');
+  status.textContent = title + ' ' + message;
+  status.classList.toggle('error', error);
   toastTitle.textContent = title;
   toastMessage.textContent = message;
   toast.classList.toggle('error', error);
@@ -114,8 +61,8 @@ signupForm.addEventListener('submit', async (event) => {
   const endpoint = window.CLUBYCLUB_CONFIG?.waitlistEndpoint?.trim();
   if (!endpoint) {
     showToast({
-      title: 'The signup form is not connected yet.',
-      message: 'Add the Google Apps Script URL in config.js before launch.',
+      title: 'Signup is temporarily unavailable.',
+      message: 'Please try again later or contact clubyclub.ops@gmail.com.',
       error: true,
     });
     return;
@@ -153,6 +100,7 @@ signupForm.addEventListener('submit', async (event) => {
 
     if (result.status === 'email_sent') {
       signupForm.reset();
+      setPersona('waitlist');
       showToast({
         title: 'You’re on the list.',
         message: 'Your signup was saved. Check your inbox for confirmation.',
@@ -162,6 +110,7 @@ signupForm.addEventListener('submit', async (event) => {
 
     if (['quota_reserved_for_summary', 'quota_exceeded', 'email_failed', 'sender_mismatch'].includes(result.status)) {
       signupForm.reset();
+      setPersona('waitlist');
       showToast({
         title: 'Your signup was saved.',
         message: 'We could not send the confirmation email right now, but your place was saved.',
@@ -189,17 +138,17 @@ signupForm.addEventListener('submit', async (event) => {
 
     showToast({
       title: 'We couldn’t confirm your signup.',
-      message: 'Please try again or email hello@clubyclub.com.',
+      message: 'Please try again or email clubyclub.ops@gmail.com.',
       error: true,
     });
   } catch (error) {
     showToast({
       title: 'We couldn’t save your signup.',
-      message: 'Please try again in a moment or email hello@clubyclub.com.',
+      message: 'Please try again in a moment or email clubyclub.ops@gmail.com.',
       error: true,
     });
   } finally {
     submitButton.disabled = false;
-    submitButton.firstChild.textContent = 'Save my spot ';
+    submitButton.textContent = 'Save my interest';
   }
 });

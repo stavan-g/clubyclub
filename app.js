@@ -13,7 +13,7 @@ function message(selector, text, error = false) {
   element.classList.toggle('error', error);
 }
 function showToast(title, text, error = false) {
-  $('[data-toast-icon]').textContent = error ? '!' : '✓';
+  $('[data-toast-icon]').textContent = error ? '!' : '';
   $('[data-toast-title]').textContent = title;
   $('[data-toast-message]').textContent = text;
   toast.classList.toggle('error', error);
@@ -22,7 +22,7 @@ function showToast(title, text, error = false) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 4500);
 }
 async function call(action, values = {}) {
-  if (!endpoint) throw new Error('The backend endpoint is missing.');
+  if (!endpoint) throw new Error('The service is temporarily unavailable. Please try again later.');
   const body = new URLSearchParams({ action, ...values });
   const response = await fetch(endpoint, { method:'POST', mode:'cors', headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'}, body });
   const result = await response.json();
@@ -66,17 +66,17 @@ async function loadMatches() {
 
     if (result.needs_profile) {
       if (heading) heading.textContent = 'Complete your profile first.';
-      if (intro) intro.textContent = 'Add your skills and short bio, then we can calculate meaningful fits.';
+      if (intro) intro.textContent = 'Add your skills and a short bio to compare your profile with open roles.';
       feed.innerHTML = '<p class="empty-state">Save your profile to unlock matching.</p>';
       return;
     }
 
     if (result.mode === 'club') {
       if (heading) heading.textContent = 'Candidates for your roles.';
-      if (intro) intro.textContent = 'These candidates are ranked from the skills and experience they added to Clubyclub.';
+      if (intro) intro.textContent = 'Scores compare self-reported profile information with your role details. They do not verify qualifications or predict selection.';
     } else {
-      if (heading) heading.textContent = 'Roles that fit your signal.';
-      if (intro) intro.textContent = 'Scores are based on overlap between your profile and each open role.';
+      if (heading) heading.textContent = 'Roles related to your profile.';
+      if (intro) intro.textContent = 'Scores compare your profile with role details. They do not verify qualifications or predict selection.';
     }
 
     if (!result.matches || !result.matches.length) {
@@ -95,7 +95,7 @@ async function loadMatches() {
         ? escapeHtml(match.bio || match.skills || 'Profile details coming soon.')
         : escapeHtml(match.description || 'Role details coming soon.');
       const tags = (match.matched_skills || []).map((term) => '<span>' + escapeHtml(term) + '</span>').join('');
-      return '<article class="match-card"><div class="match-card-top"><div><h3>' + title + '</h3><div class="feed-meta">' + subtitle + '</div></div><span class="match-score">' + escapeHtml(match.score) + '% fit</span></div><p>' + description + '</p>' + (tags ? '<div class="match-tags">' + tags + '</div>' : '') + '</article>';
+      return '<article class="match-card"><div class="match-card-top"><div><h3>' + title + '</h3><div class="feed-meta">' + subtitle + '</div></div><span class="match-score">' + escapeHtml(match.score) + '/100 match score</span></div><p>' + description + '</p>' + (tags ? '<div class="match-tags">' + tags + '</div>' : '') + '</article>';
     }).join('');
   } catch (error) {
     feed.innerHTML = '<p class="empty-state">Matching is temporarily unavailable. Try refresh.</p>';
@@ -107,7 +107,8 @@ async function loadRoles() {
   try {
     const response = await fetch(endpoint + '?action=roles_list');
     const result = await response.json();
-    roleCache = result.roles || [];
+    if (!response.ok || !result.ok || !Array.isArray(result.roles)) throw new Error('Roles unavailable');
+    roleCache = result.roles;
     renderRoles();
   } catch (error) { feed.innerHTML = '<p class="empty-state">Roles are temporarily unavailable. Try refresh.</p>'; }
 }
@@ -119,17 +120,17 @@ function renderRoles() {
     const haystack = [role.title, role.club_name, role.category, role.skills, role.location, role.description].join(' ').toLowerCase();
     return (!query || haystack.includes(query)) && (!category || role.category === category);
   });
-  if (!roles.length) { feed.innerHTML = '<p class="empty-state">No roles match those filters.</p>'; return; }
+  if (!roles.length) { feed.innerHTML = '<p class="empty-state">' + (roleCache.length ? 'No roles match those filters. Try another search or category.' : 'No open roles have been posted yet. Check back later.') + '</p>'; return; }
   feed.innerHTML = roles.map((role) => {
     const deadline = role.deadline ? 'Apply by ' + escapeHtml(role.deadline) : 'Applications open';
     const skills = role.skills ? '<div class="role-tags">' + role.skills.split(',').map((skill) => '<span>' + escapeHtml(skill.trim()) + '</span>').join('') + '</div>' : '';
-    return '<article class="feed-role"><div class="feed-role-top"><div><h3>' + escapeHtml(role.title) + '</h3><div class="feed-meta">' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.category) + '</div></div><span class="status-pill success">' + escapeHtml(role.status) + '</span></div><p>' + escapeHtml(role.description) + '</p><div class="feed-meta role-facts">' + escapeHtml(role.commitment || 'Flexible commitment') + ' · ' + escapeHtml(role.location || 'Location flexible') + ' · ' + deadline + '</div>' + skills + '<div class="role-actions"><button class="button button-small button-dark" type="button" data-role-details="' + escapeHtml(role.role_id) + '">View details</button><button class="button button-small button-primary" type="button" data-apply-role="' + escapeHtml(role.role_id) + '">Apply</button></div></article>';
+    return '<article class="feed-role"><div class="feed-role-top"><div><h3>' + escapeHtml(role.title) + '</h3><div class="feed-meta">' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.category) + '</div></div><span class="status-pill success">' + escapeHtml(role.status) + '</span></div><p>' + escapeHtml(role.description) + '</p><div class="feed-meta role-facts">' + escapeHtml(role.commitment || 'Commitment not specified') + ' · ' + escapeHtml(role.location || 'Location not specified') + ' · ' + deadline + '</div>' + skills + '<div class="role-actions"><button class="button button-small button-dark" type="button" data-role-details="' + escapeHtml(role.role_id) + '">View details</button><button class="button button-small button-primary" type="button" data-apply-role="' + escapeHtml(role.role_id) + '">Apply</button></div></article>';
   }).join('');
 }
 function showRoleDetails(roleId) {
   const role = roleCache.find((item) => item.role_id === roleId);
   if (!role) return;
-  showToast(role.title, [role.club_name, role.location || 'Location flexible', role.skills || 'Skills flexible', role.deadline ? 'Deadline: ' + role.deadline : 'No deadline'].join(' · '));
+  showToast(role.title, [role.club_name, role.location || 'Location not specified', role.skills || 'Skills not specified', role.deadline ? 'Deadline: ' + role.deadline : 'No deadline'].join(' · '));
 }
 async function applyToRole(roleId) {
   if (!state.token) { showToast('Sign in required', 'Verify your email before applying.', true); return; }
@@ -167,7 +168,7 @@ async function loadMessagesIntoCard(card, applicationId) {
   try {
     const result = await call("messages_list", { token: state.token, application_id: applicationId });
     const messages = result.messages || [];
-    panel.innerHTML = '<div class="message-thread">' + (messages.length ? messages.map((item) => '<div class="message-bubble ' + (item.sender_email === state.email ? 'mine' : '') + '"><p>' + escapeHtml(item.body) + '</p><small>' + escapeHtml(item.sent_at) + '</small></div>').join("") : '<p class="empty-state">No messages yet. Start the conversation.</p>') + '</div><form class="message-form" data-message-form><textarea name="body" rows="3" placeholder="Write a message…" required></textarea><button class="button button-small button-primary" type="submit">Send message</button></form>';
+    panel.innerHTML = '<div class="message-thread">' + (messages.length ? messages.map((item) => '<div class="message-bubble ' + (item.sender_email === state.email ? 'mine' : '') + '"><p>' + escapeHtml(item.body) + '</p><small>' + escapeHtml(item.sent_at) + '</small></div>').join("") : '<p class="empty-state">No messages yet. Start the conversation.</p>') + '</div><form class="message-form" data-message-form><textarea name="body" rows="3" aria-label="Message" placeholder="Write a message…" required></textarea><button class="button button-small button-primary" type="submit">Send message</button></form>';
   } catch (error) { panel.innerHTML = '<p class="empty-state">' + escapeHtml(error.message) + '</p>'; }
 }
 async function updateApplicationStatus(applicationId, status) {
@@ -192,7 +193,7 @@ async function loadDashboard() {
     feed.innerHTML = '<div class="dashboard-stat"><strong>' + count + '</strong><span>' + (result.mode === 'club' ? 'applications received' : 'applications sent') + '</span></div><div class="dashboard-panel"><h3>' + (result.mode === 'club' ? 'Your roles' : 'Application tracker') + '</h3>' + (result.mode === 'club' ? (roles.length ? roles.slice(0, 5).map((role) => '<p><strong>' + escapeHtml(role.title) + '</strong><br><span class="feed-meta">' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.status) + '</span></p>').join('') : '<p class="empty-state">Publish your first role above.</p>') : '<p>Every application and status update will appear below.</p>') + '</div><div class="dashboard-panel applications-panel"><h3>' + (result.mode === 'club' ? 'Review applicants' : 'Your applications') + '</h3><div class="application-list">' + applicationPanel + '</div></div>';
   } catch (error) { feed.innerHTML = '<p class="empty-state">Dashboard is temporarily unavailable. Try refresh.</p>'; }
 }
-function escapeHtml(value) { return String(value || '').replace(/[&<>"]/g, (character) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[character])); }
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>"]/g, (character) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[character])); }
 
 $('[data-start-form]').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -275,5 +276,10 @@ $('[data-dashboard-feed]')?.addEventListener('submit', (event) => {
     .then(() => { form.reset(); loadMessagesIntoCard(card, applicationId); })
     .catch((error) => showToast('Message not sent', error.message, true));
 });
+const params = new URLSearchParams(window.location.search);
+const category = params.get('category');
+if (['Leadership', 'Operations', 'Creative', 'Community'].includes(category)) $('[data-role-category]').value = category;
+const accountType = params.get('type');
+if (['candidate', 'club'].includes(accountType)) $('[data-start-form]').elements.user_type.value = accountType;
 loadSession();
 loadRoles();
