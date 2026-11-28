@@ -12,3 +12,8 @@ Preserve these rules for future changes:
 - Do not invent a domain or claim one is connected. Verify ownership details, DNS, GitHub Pages configuration, and HTTPS before changing canonical URLs.
 - Use brief hover and press feedback and smooth homepage section scrolling. Honor prefers-reduced-motion and keep disabled controls still.
 - Check navigation, mobile layouts, keyboard focus, empty/error states, and existing application flows before publishing UI changes.
+
+
+## Standing authorization
+
+Stavan has authorized routine work on Clubyclub, including implementation, UI improvements, fixes, testing, merging changes, and deploying to the existing GitHub Pages site at its current github.io address. Continue these actions without requesting confirmation each time. This standing authorization does not override mandatory platform approval controls. Custom domains remain postponed.
