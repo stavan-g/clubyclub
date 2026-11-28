@@ -74,7 +74,11 @@ export async function requestGoogleJson(url, options = {}, {
     try {
       response = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(30000) });
     } catch {
-      if (attempt === maxAttempts) throw new Error(`${operation}: network request failed after ${attempt} attempt(s).`);
+      if (attempt === maxAttempts) {
+        const error = new Error(`${operation}: network request failed after ${attempt} attempt(s).`);
+        error.networkFailure = true;
+        throw error;
+      }
       const pause = 1000 * 2 ** (attempt - 1) + Math.floor(random() * 250);
       log(`${operation}: network request failed; retrying in ${pause} ms (${attempt}/${maxAttempts}).`);
       await wait(pause);
@@ -95,7 +99,9 @@ export async function requestGoogleJson(url, options = {}, {
     // Do not print Google's raw response, credentials, request headers, or account email.
     const canonical = String(payload?.error?.status || '');
     const code = /^[A-Z_]{3,40}$/.test(canonical) ? ` ${canonical}` : '';
-    throw new Error(`${operation} failed (HTTP ${response.status}${code}) after ${attempt} attempt(s). ${errorHint(response.status, payload)}`);
+    const error = new Error(`${operation} failed (HTTP ${response.status}${code}) after ${attempt} attempt(s). ${errorHint(response.status, payload)}`);
+    error.status = response.status;
+    throw error;
   }
 }
 
@@ -164,10 +170,28 @@ export async function deploy({ config, endpointConfig, source, secret, mode = 'c
     description: `Clubyclub GitHub ${revision.slice(0, 12)}`,
     versionNumber: version.versionNumber,
   };
-  await request(`${base}/deployments/${deploymentId}`, 'PUT', { deploymentConfig }, 'Update live deployment');
-  const verified = await request(`${base}/deployments/${deploymentId}`, 'GET', undefined, 'Verify live deployment');
-  if (verified.deploymentConfig?.versionNumber !== version.versionNumber) {
-    throw new Error('Deployment verification failed. Check Manage deployments before retrying.');
+  let uncertainPublish;
+  try {
+    await request(`${base}/deployments/${deploymentId}`, 'PUT', { deploymentConfig }, 'Update live deployment');
+  } catch (error) {
+    if (!error.networkFailure && error.status !== 408 && !(error.status >= 500)) throw error;
+    uncertainPublish = error;
+    log('Google returned an ambiguous publication response. Checking the existing deployment without repeating the write.');
+  }
+  let verified = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const currentVersion = await request(`${base}/deployments/${deploymentId}`, 'GET', undefined, 'Verify live deployment');
+    if (Number(currentVersion.deploymentConfig?.versionNumber) === version.versionNumber) {
+      verified = true;
+      break;
+    }
+    if (attempt < 4) {
+      log('The deployment has not reported the new version yet; waiting before checking again.');
+      await wait(1000 * 2 ** attempt);
+    }
+  }
+  if (!verified) {
+    throw new Error(`Deployment verification did not observe version ${version.versionNumber}. ${uncertainPublish?.message || 'Check Manage deployments before retrying.'}`);
   }
   log(`Deployed version ${version.versionNumber}. Previous live version: ${current.deploymentConfig.versionNumber}. URL: ${endpoint}`);
   return { mode, versionNumber: version.versionNumber, previousVersion: current.deploymentConfig.versionNumber, endpoint };

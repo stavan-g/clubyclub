@@ -19,6 +19,8 @@ function harness(options = {}) {
   let version = 7;
   let nextVersion = 8;
   let contentReads = 0;
+  let staleReads = options.staleVerificationReads || 0;
+  let published = false;
   const fetchImpl = async (url, init = {}) => {
     const method = init.method || 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
@@ -38,15 +40,17 @@ function harness(options = {}) {
       if (method === 'PUT') {
         if (options.failDeployment) return { ok: false, status: 403, json: async () => ({}) };
         version = body.deploymentConfig.versionNumber;
+        published = true;
+        if (options.ambiguousDeployment) return { ok: false, status: 503, json: async () => ({}) };
       }
       result = {
-        deploymentConfig: { versionNumber: version, manifestFileName: 'appsscript' },
+        deploymentConfig: { versionNumber: method === 'GET' && published && staleReads-- > 0 ? 7 : version, manifestFileName: 'appsscript' },
         entryPoints: [{ entryPointType: 'WEB_APP', webApp: { url: options.endpoint || endpoint } }],
       };
     } else throw new Error(`Unexpected test request: ${method} ${url}`);
     return { ok: true, json: async () => structuredClone(result) };
   };
-  return { calls, fetchImpl, run: (mode = 'deploy') => deploy({ config, endpointConfig, source, secret, mode, fetchImpl, log: () => {} }) };
+  return { calls, fetchImpl, run: (mode = 'deploy') => deploy({ config, endpointConfig, source, secret, mode, fetchImpl, log: () => {}, wait: async () => {}, random: () => 0 }) };
 }
 
 test('check authenticates the owner and reads the project without writing', async () => {
@@ -193,4 +197,21 @@ test('connection check recovers from a temporary identity-service failure withou
   const result = await deploy({ config, endpointConfig, source, secret, mode: 'check', fetchImpl, wait: async () => {}, random: () => 0, log: () => {} });
   assert.equal(result.mode, 'check');
   assert.equal(h.calls.some((call) => call.method === 'PUT' || call.url.endsWith('/versions')), false);
+});
+
+test('publication verification tolerates delayed version visibility', async () => {
+  const h = harness({ staleVerificationReads: 2 });
+  assert.equal((await h.run()).versionNumber, 8);
+  assert.equal(h.calls.filter((call) => call.method === 'PUT' && call.url.includes('/deployments/')).length, 1);
+});
+
+test('a server error after publication is reconciled without replaying the deployment write', async () => {
+  const h = harness({ ambiguousDeployment: true });
+  assert.equal((await h.run()).versionNumber, 8);
+  assert.equal(h.calls.filter((call) => call.method === 'PUT' && call.url.includes('/deployments/')).length, 1);
+});
+
+test('a deployment that never reports the new version cannot pass verification', async () => {
+  const h = harness({ staleVerificationReads: 10 });
+  await assert.rejects(h.run(), /did not observe version 8/);
 });

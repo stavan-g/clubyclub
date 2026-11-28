@@ -1,5 +1,5 @@
 const SHEET_NAME = "Signups";
-const CLUBYCLUB_BACKEND_RELEASE = "applications-messaging-v1";
+const CLUBYCLUB_BACKEND_RELEASE = "applications-messaging-v1.1";
 const CLUBYCLUB_OPS_EMAIL = "clubyclub.ops@gmail.com";
 const ALLOWED_INTENTS = ["waitlist", "create_club", "find_role"];
 const ALLOWED_ROLES = ["Vice President", "Treasurer", "Secretary", "Marketing Officer", "President", "Other"];
