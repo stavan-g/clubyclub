@@ -1,5 +1,5 @@
 const SHEET_NAME = "Signups";
-const CLUBYCLUB_BACKEND_RELEASE = "applications-messaging-v1.1";
+const CLUBYCLUB_BACKEND_RELEASE = "workspace-v2.0";
 const CLUBYCLUB_OPS_EMAIL = "clubyclub.ops@gmail.com";
 const ALLOWED_INTENTS = ["waitlist", "create_club", "find_role"];
 const ALLOWED_ROLES = ["Vice President", "Treasurer", "Secretary", "Marketing Officer", "President", "Other"];
@@ -17,7 +17,8 @@ const SHEET_HEADERS = [
 
 function doGet(event) {
   const action = String(event && event.parameter && event.parameter.action || "").trim();
-  if (action === "roles_list") return handleRolesList();
+  if (action === "roles_list") return appLocked(() => handleRolesList(event && event.parameter || {}));
+  if (action === "role_detail") return appLocked(() => handleRoleDetail(event && event.parameter || {}));
   return jsonResponse({ ok: true, service: "clubyclub-signups", release: CLUBYCLUB_BACKEND_RELEASE });
 }
 
@@ -148,473 +149,370 @@ function doPost(event) {
 }
 
 
-function handleAppPost(event, action) {
-  try {
-    const params = event && event.parameter ? event.parameter : {};
-    if (action === "account_start") return appAccountStart(params);
-    if (action === "account_verify") return appAccountVerify(params);
-    if (action === "session_profile") return appSessionProfile(params);
-    if (action === "matches_list") return appMatchesList(params);
-    if (action === "profile_save") return appProfileSave(params);
-    if (action === "role_create") return appRoleCreate(params);
-    if (action === "application_create") return appApplicationCreate(params);
-    if (action === "applications_list") return appApplicationsList(params);
-    if (action === "application_status_update") return appApplicationStatusUpdate(params);
-    if (action === "messages_list") return appMessagesList(params);
-    if (action === "message_send") return appMessageSend(params);
-    if (action === "dashboard_data") return appDashboardData(params);
-    return jsonResponse({ ok: false, error: "unknown_action" });
-  } catch (error) {
-    console.error(error);
-    return jsonResponse({ ok: false, error: error.message || "server_error" });
-  }
-}
+// Append account columns without moving existing profile or authentication data.
+const APP_ACCOUNT_HEADERS = ["Created at", "Email", "User type", "Display name", "School", "Skills", "Bio", "Availability", "Verified", "Verification code", "Code expires", "Session token", "Session expires", "Code sent at", "Code attempts", "Code window at", "Code request count", "Profile visibility"];
+const APP_ROLE_HEADERS = ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"];
+const APP_APPLICATION_HEADERS = ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"];
+const APP_MESSAGE_HEADERS = ["Message ID", "Sent at", "Application ID", "Sender email", "Recipient email", "Body", "Read"];
+const APP_CATEGORIES = ["Leadership", "Operations", "Creative", "Community"];
 
+function appLocked(operation) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonResponse({ ok: false, error: "The service is busy. Please try again in a moment." });
+  try { return operation(); }
+  catch (error) { console.error(error); return jsonResponse({ ok: false, error: error.message || "The request could not be completed." }); }
+  finally { lock.releaseLock(); }
+}
+function handleAppPost(event, action) {
+  const handlers = {
+    account_start: appAccountStart, account_verify: appAccountVerify,
+    session_profile: appSessionProfile, account_signout: appSignout,
+    account_type_save: appAccountTypeSave, profile_save: appProfileSave,
+    matches_list: appMatchesList, role_create: appRoleCreate, role_update: appRoleUpdate,
+    role_status_update: appRoleStatusUpdate, application_create: appApplicationCreate,
+    applications_list: appApplicationsList, application_status_update: appApplicationStatusUpdate,
+    messages_list: appMessagesList, message_send: appMessageSend, dashboard_data: appDashboardData,
+  };
+  if (!Object.prototype.hasOwnProperty.call(handlers, action)) return jsonResponse({ ok: false, error: "Unknown action." });
+  return appLocked(() => handlers[action](event && event.parameter || {}));
+}
 function appSheet(name, headers) {
   const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-  if (!spreadsheet) throw new Error("No active spreadsheet is connected to this script.");
+  if (!spreadsheet) throw new Error("No spreadsheet is connected to the service.");
   let sheet = spreadsheet.getSheetByName(name);
   if (!sheet) sheet = spreadsheet.insertSheet(name);
-  const current = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0].map(String);
-  headers.forEach((header, index) => { if (String(current[index] || "").trim() !== header) sheet.getRange(1, index + 1).setValue(header); });
+  const width = Math.max(sheet.getLastColumn(), headers.length);
+  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  const current = sheet.getRange(1, 1, 1, width).getValues()[0].map(String);
+  // Never rewrite an existing column or its values during schema expansion.
+  headers.forEach((header) => {
+    if (!current.includes(header)) {
+      const index = current.findIndex((value) => !value);
+      const column = index < 0 ? current.length : index;
+      current[column] = header;
+      sheet.getRange(1, column + 1).setValue(header);
+    }
+  });
   return sheet;
 }
-
 function appColumns(sheet) {
-  const values = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   const columns = {};
-  values.forEach((value, index) => { if (String(value || "").trim()) columns[String(value).trim()] = index + 1; });
+  sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].forEach((value, index) => { if (value) columns[String(value).trim()] = index + 1; });
   return columns;
 }
-
+function appRows(sheet) {
+  const columns = appColumns(sheet);
+  if (sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().map((values, index) => {
+    const record = { _row: index + 2 };
+    Object.keys(columns).forEach((header) => { record[header] = values[columns[header] - 1]; });
+    return record;
+  });
+}
 function appFindRow(sheet, columnName, expected) {
-  if (sheet.getLastRow() < 2) return 0;
+  const target = String(expected || "").trim().toLowerCase();
+  if (!target) return 0;
+  const found = appRows(sheet).find((record) => String(record[columnName] || "").trim().toLowerCase() === target);
+  return found ? found._row : 0;
+}
+function appRecord(sheet, row) {
+  const values = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getValues()[0];
   const columns = appColumns(sheet);
-  const values = sheet.getRange(2, columns[columnName], sheet.getLastRow() - 1, 1).getValues();
-  const normalized = String(expected || "").trim().toLowerCase();
-  for (let index = 0; index < values.length; index += 1) {
-    if (String(values[index][0] || "").trim().toLowerCase() === normalized) return index + 2;
-  }
-  return 0;
+  const record = {};
+  Object.keys(columns).forEach((header) => { record[header] = values[columns[header] - 1]; });
+  return record;
 }
-
-function appRandomCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+function appWrite(sheet, row, record) {
+  const columns = appColumns(sheet);
+  Object.keys(record).forEach((header) => {
+    const value = record[header];
+    // Treat profile, role and message content as text, never spreadsheet formulas.
+    sheet.getRange(row, columns[header]).setValue(typeof value === "string" && value.startsWith("=") ? "'" + value : value);
+  });
 }
-
-function appRandomToken() {
-  return Utilities.getUuid() + Utilities.getUuid();
+function appAppend(sheet, record) { appWrite(sheet, sheet.getLastRow() + 1, record); }
+function appHash(value) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(value), Utilities.Charset.UTF_8).map((byte) => (byte & 255).toString(16).padStart(2, "0")).join("");
 }
-
+function appRandomCode() { return String(100000 + parseInt(Utilities.getUuid().replace(/-/g, "").slice(0, 12), 16) % 900000); }
+function appRandomToken() { return Utilities.getUuid() + Utilities.getUuid(); }
+function appTime(value) { return value ? new Date(value).getTime() || 0 : 0; }
 function appPublicProfile(sheet, row) {
-  const columns = appColumns(sheet);
+  const record = appRecord(sheet, row);
   return {
-    email: String(sheet.getRange(row, columns.Email).getValue() || ""),
-    display_name: String(sheet.getRange(row, columns["Display name"]).getValue() || ""),
-    user_type: String(sheet.getRange(row, columns["User type"]).getValue() || "candidate"),
-    school: String(sheet.getRange(row, columns.School).getValue() || ""),
-    skills: String(sheet.getRange(row, columns.Skills).getValue() || ""),
-    bio: String(sheet.getRange(row, columns.Bio).getValue() || ""),
-    availability: String(sheet.getRange(row, columns.Availability).getValue() || "open"),
+    email: String(record.Email || ""), user_type: String(record["User type"] || "candidate"),
+    display_name: String(record["Display name"] || ""), school: String(record.School || ""),
+    skills: String(record.Skills || ""), bio: String(record.Bio || ""),
+    availability: String(record.Availability || "open"), profile_visibility: String(record["Profile visibility"] || "private"),
   };
 }
-
 function appAccountStart(params) {
   const email = String(params.email || "").trim().toLowerCase();
-  const userType = ["candidate", "club"].includes(String(params.user_type || "")) ? String(params.user_type) : "candidate";
-  if (!isValidEmail(email)) return jsonResponse({ ok: false, error: "Enter a valid email address." });
-  if (getEffectiveUserEmail() !== CLUBYCLUB_OPS_EMAIL) return jsonResponse({ ok: false, error: "Account email is temporarily unavailable. Please try again later." });
-
-  const sheet = appSheet("Accounts", ["Created at", "Email", "User type", "Display name", "School", "Skills", "Bio", "Availability", "Verified", "Verification code", "Code expires", "Session token"]);
-  const row = appFindRow(sheet, "Email", email);
+  if (!isValidEmail(email)) throw new Error("Enter a valid email address.");
+  if (getEffectiveUserEmail() !== CLUBYCLUB_OPS_EMAIL) throw new Error("Account email is temporarily unavailable. Please try again later.");
+  const sheet = appSheet("Accounts", APP_ACCOUNT_HEADERS);
+  let row = appFindRow(sheet, "Email", email);
+  const record = row ? appRecord(sheet, row) : {};
+  const now = Date.now();
+  if (now - appTime(record["Code sent at"]) < 60000) throw new Error("Wait one minute before requesting another code.");
+  const sameWindow = now - appTime(record["Code window at"]) < 3600000;
+  const requests = sameWindow ? Number(record["Code request count"] || 0) : 0;
+  if (requests >= 5) throw new Error("Too many code requests. Try again in an hour.");
+  const properties = PropertiesService.getScriptProperties();
+  const bucket = String(Math.floor(now / 3600000));
+  const globalCount = properties.getProperty("APP_CODE_HOUR") === bucket ? Number(properties.getProperty("APP_CODE_COUNT") || 0) : 0;
+  if (globalCount >= 40 || MailApp.getRemainingDailyQuota() <= 1) throw new Error("Email sign-in is temporarily at capacity. Please try again later.");
+  properties.setProperty("APP_CODE_HOUR", bucket);
+  properties.setProperty("APP_CODE_COUNT", String(globalCount + 1));
   const code = appRandomCode();
-  const expires = new Date(Date.now() + 15 * 60 * 1000);
-  if (row) {
-    const columns = appColumns(sheet);
-    sheet.getRange(row, columns["User type"]).setValue(userType);
-    sheet.getRange(row, columns["Verification code"]).setValue(code);
-    sheet.getRange(row, columns["Code expires"]).setValue(expires);
-  } else {
-    const columns = appColumns(sheet);
-    const values = Array(sheet.getLastColumn()).fill("");
-    values[columns["Created at"] - 1] = new Date();
-    values[columns.Email - 1] = email;
-    values[columns["User type"] - 1] = userType;
-    values[columns["Verification code"] - 1] = code;
-    values[columns["Code expires"] - 1] = expires;
-    values[columns.Verified - 1] = "No";
-    sheet.getRange(sheet.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+  if (!row) {
+    row = sheet.getLastRow() + 1;
+    appWrite(sheet, row, { "Created at": new Date(now), Email: email, "User type": params.user_type === "club" ? "club" : "candidate", Verified: "No", "Profile visibility": "private", Availability: "open" });
   }
-  MailApp.sendEmail({ to: email, subject: "Your clubyclub verification code", body: "Your clubyclub verification code is " + code + ". It expires in 15 minutes.", name: "clubyclub", replyTo: CLUBYCLUB_OPS_EMAIL });
-  return jsonResponse({ ok: true, message: "Check your email for a 6-digit verification code." });
+  // Existing account types can only be changed by an authenticated request.
+  appWrite(sheet, row, { "Verification code": appHash(email + ":" + code), "Code expires": new Date(now + 15 * 60000), "Code sent at": new Date(now), "Code attempts": 0, "Code window at": sameWindow ? record["Code window at"] : new Date(now), "Code request count": requests + 1 });
+  MailApp.sendEmail({ to: email, subject: "Your clubyclub verification code", body: "Your clubyclub verification code is " + code + ". It expires in 15 minutes. If you did not request this code, you can ignore this email.", name: "clubyclub", replyTo: CLUBYCLUB_OPS_EMAIL });
+  return jsonResponse({ ok: true, retry_after: 60, message: "Check your inbox for a 6-digit code. It expires in 15 minutes." });
 }
-
 function appAccountVerify(params) {
   const email = String(params.email || "").trim().toLowerCase();
-  const code = String(params.code || "").trim();
-  const sheet = appSheet("Accounts", ["Created at", "Email", "User type", "Display name", "School", "Skills", "Bio", "Availability", "Verified", "Verification code", "Code expires", "Session token"]);
+  const sheet = appSheet("Accounts", APP_ACCOUNT_HEADERS);
   const row = appFindRow(sheet, "Email", email);
-  if (!row) return jsonResponse({ ok: false, error: "Start with your email first." });
-  const columns = appColumns(sheet);
-  const expires = new Date(sheet.getRange(row, columns["Code expires"]).getValue()).getTime();
-  if (String(sheet.getRange(row, columns["Verification code"]).getValue() || "") !== code || !expires || expires < Date.now()) return jsonResponse({ ok: false, error: "That code is invalid or expired." });
+  if (!row) throw new Error("That code is invalid or expired. Request a new code.");
+  const record = appRecord(sheet, row);
+  const attempts = Number(record["Code attempts"] || 0);
+  if (attempts >= 5) throw new Error("Too many incorrect attempts. Request a new code.");
+  const code = String(params.code || "").trim();
+  if (!record["Verification code"] || appTime(record["Code expires"]) <= Date.now()) throw new Error("That code is invalid or expired. Request a new code.");
+  if (!/^\d{6}$/.test(code) || record["Verification code"] !== appHash(email + ":" + code)) {
+    appWrite(sheet, row, { "Code attempts": attempts + 1 });
+    throw new Error(attempts + 1 >= 5 ? "Too many incorrect attempts. Request a new code." : "That code is invalid or expired.");
+  }
   const token = appRandomToken();
-  sheet.getRange(row, columns.Verified).setValue("Yes");
-  sheet.getRange(row, columns["Verification code"]).setValue("");
-  sheet.getRange(row, columns["Code expires"]).setValue("");
-  sheet.getRange(row, columns["Session token"]).setValue(token);
-  return jsonResponse({ ok: true, token: token, profile: appPublicProfile(sheet, row) });
+  const expires = new Date(Date.now() + 7 * 86400000);
+  appWrite(sheet, row, { Verified: "Yes", "Verification code": "", "Code expires": "", "Code attempts": 0, "Session token": appHash(token), "Session expires": expires });
+  return jsonResponse({ ok: true, token, expires_at: expires.toISOString(), profile: appPublicProfile(sheet, row) });
 }
-
 function appAuthorizedRow(token) {
   if (!token) return { sheet: null, row: 0 };
-  const sheet = appSheet("Accounts", ["Created at", "Email", "User type", "Display name", "School", "Skills", "Bio", "Availability", "Verified", "Verification code", "Code expires", "Session token"]);
-  const row = appFindRow(sheet, "Session token", token);
-  return { sheet: row ? sheet : null, row: row };
+  const sheet = appSheet("Accounts", APP_ACCOUNT_HEADERS);
+  const row = appFindRow(sheet, "Session token", appHash(token));
+  if (!row) return { sheet: null, row: 0 };
+  const record = appRecord(sheet, row);
+  if (record.Verified !== "Yes" || appTime(record["Session expires"]) <= Date.now()) return { sheet: null, row: 0 };
+  return { sheet, row };
 }
-
+function appRequireAccount(params) {
+  const found = appAuthorizedRow(String(params.token || ""));
+  if (!found.row) throw new Error("Your session expired. Sign in again.");
+  found.profile = appPublicProfile(found.sheet, found.row);
+  return found;
+}
 function appSessionProfile(params) {
+  const found = appRequireAccount(params);
+  return jsonResponse({ ok: true, profile: found.profile, expires_at: new Date(appRecord(found.sheet, found.row)["Session expires"]).toISOString() });
+}
+function appSignout(params) {
   const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Your session expired. Verify your email again." });
+  if (found.row) appWrite(found.sheet, found.row, { "Session token": "", "Session expires": "" });
+  return jsonResponse({ ok: true });
+}
+function appAccountTypeSave(params) {
+  const found = appRequireAccount(params);
+  if (!["candidate", "club"].includes(params.user_type)) throw new Error("Choose a valid workspace type.");
+  appWrite(found.sheet, found.row, { "User type": params.user_type });
   return jsonResponse({ ok: true, profile: appPublicProfile(found.sheet, found.row) });
 }
-
 function appProfileSave(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before saving your profile." });
-  const columns = appColumns(found.sheet);
-  ["Display name", "School", "Skills", "Bio", "Availability"].forEach((header) => {
-    const key = header.toLowerCase().replace(" ", "_");
-    if (params[key] !== undefined) found.sheet.getRange(found.row, columns[header]).setValue(String(params[key] || "").trim().slice(0, 1000));
-  });
+  const found = appRequireAccount(params);
+  const displayName = String(params.display_name || "").trim();
+  if (!displayName || displayName.length > 120) throw new Error("Enter a name of up to 120 characters.");
+  if (!["open", "limited", "not_now"].includes(params.availability)) throw new Error("Choose a valid availability option.");
+  if (!["private", "discoverable"].includes(params.profile_visibility)) throw new Error("Choose a profile visibility option.");
+  appWrite(found.sheet, found.row, { "Display name": displayName, School: String(params.school || "").trim().slice(0, 120), Skills: String(params.skills || "").trim().slice(0, 500), Bio: String(params.bio || "").trim().slice(0, 1000), Availability: params.availability, "Profile visibility": params.profile_visibility });
   return jsonResponse({ ok: true, profile: appPublicProfile(found.sheet, found.row) });
 }
-
+function appDeadline(value) {
+  if (!value) return "";
+  if (value instanceof Date) return Utilities.formatDate(value, SUMMARY_TIME_ZONE, "yyyy-MM-dd");
+  const text = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString().slice(0, 10) !== text) throw new Error("Enter a valid application deadline.");
+  return text;
+}
+function appToday() { return Utilities.formatDate(new Date(), SUMMARY_TIME_ZONE, "yyyy-MM-dd"); }
+function appRoleOpen(role) { return role.status === "Open" && (!role.deadline || role.deadline >= appToday()); }
+function appRoleValues(params) {
+  const values = {};
+  [["Club name", "club_name", 120], ["Role title", "title", 120], ["Description", "description", 2000], ["Commitment", "commitment", 120], ["Location", "location", 120], ["Skills", "skills", 500]].forEach(([header, key, max]) => {
+    const text = String(params[key] || "").trim();
+    if (text.length > max) throw new Error(key + " is too long.");
+    values[header] = text;
+  });
+  if (!values["Club name"] || !values["Role title"] || !values.Description) throw new Error("Club name, role title, and description are required.");
+  if (!APP_CATEGORIES.includes(params.category)) throw new Error("Choose a valid role category.");
+  values.Category = params.category;
+  values.Deadline = appDeadline(params.deadline);
+  return values;
+}
 function appRoleCreate(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before posting a role." });
-  const account = appPublicProfile(found.sheet, found.row);
-  if (account.user_type !== "club") return jsonResponse({ ok: false, error: "Choose “Build a club team” when creating your account to post roles." });
-  const clubName = String(params.club_name || "").trim().slice(0, 120);
-  const title = String(params.title || "").trim().slice(0, 120);
-  const description = String(params.description || "").trim().slice(0, 2000);
-  if (!clubName || !title || !description) return jsonResponse({ ok: false, error: "Club name, role title, and description are required." });
-  const sheet = appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]);
-  const columns = appColumns(sheet);
-  const values = Array(sheet.getLastColumn()).fill("");
-  values[columns["Created at"] - 1] = new Date();
-  values[columns["Owner email"] - 1] = account.email;
-  values[columns["Club name"] - 1] = clubName;
-  values[columns["Role title"] - 1] = title;
-  values[columns.Category - 1] = String(params.category || "Leadership").slice(0, 40);
-  values[columns.Description - 1] = description;
-  values[columns.Commitment - 1] = String(params.commitment || "").slice(0, 120);
-  values[columns.Location - 1] = String(params.location || "").slice(0, 120);
-  values[columns.Status - 1] = "Open";
-  values[columns.Skills - 1] = String(params.skills || "").trim().slice(0, 500);
-  values[columns.Deadline - 1] = String(params.deadline || "").trim().slice(0, 30);
-  values[columns["Role ID"] - 1] = Utilities.getUuid();
-  sheet.getRange(sheet.getLastRow() + 1, 1, 1, values.length).setValues([values]);
-  return jsonResponse({ ok: true, message: "Role published." });
+  const found = appRequireAccount(params);
+  if (found.profile.user_type !== "club") throw new Error("Switch to the club workspace to post a role.");
+  const values = appRoleValues(params);
+  if (values.Deadline && values.Deadline < appToday()) throw new Error("Choose a deadline that has not passed.");
+  const roleId = Utilities.getUuid();
+  appAppend(appSheet("Roles", APP_ROLE_HEADERS), { ...values, "Created at": new Date(), "Owner email": found.profile.email, Status: "Open", "Role ID": roleId });
+  return jsonResponse({ ok: true, role_id: roleId });
 }
-
-function handleRolesList() {
-  const sheet = appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]);
-  const columns = appColumns(sheet);
-  const roles = [];
-  if (sheet.getLastRow() >= 2) {
-    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
-    rows.forEach((row, index) => {
-      if (String(row[columns.Status - 1] || "Open") !== "Open") return;
-      let roleId = String(row[columns["Role ID"] - 1] || "").trim();
-      if (!roleId) {
-        roleId = Utilities.getUuid();
-        sheet.getRange(index + 2, columns["Role ID"]).setValue(roleId);
-      }
-      roles.push({ role_id: roleId, club_name: String(row[columns["Club name"] - 1] || ""), title: String(row[columns["Role title"] - 1] || ""), category: String(row[columns.Category - 1] || ""), description: String(row[columns.Description - 1] || ""), commitment: String(row[columns.Commitment - 1] || ""), location: String(row[columns.Location - 1] || ""), skills: String(row[columns.Skills - 1] || ""), deadline: String(row[columns.Deadline - 1] || ""), status: "Open" });
-    });
-  }
-  return jsonResponse({ ok: true, roles: roles.slice(-50).reverse() });
+function appOwnedRole(params) {
+  const found = appRequireAccount(params);
+  const sheet = appSheet("Roles", APP_ROLE_HEADERS);
+  const row = appFindRow(sheet, "Role ID", params.role_id);
+  if (!row || found.profile.user_type !== "club" || String(appRecord(sheet, row)["Owner email"] || "").toLowerCase() !== found.profile.email) throw new Error("You do not have access to edit this role.");
+  return { sheet, row };
 }
-
-function appMatchesList(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before viewing matches." });
-
-  const profile = appPublicProfile(found.sheet, found.row);
-  const roleSheet = appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]);
-  const accountSheet = appSheet("Accounts", ["Created at", "Email", "User type", "Display name", "School", "Skills", "Bio", "Availability", "Verified", "Verification code", "Code expires", "Session token"]);
-  const roles = appRoleRecords(roleSheet).filter((role) => role.status === "Open");
-
-  if (profile.user_type === "candidate") {
-    if (!String(profile.skills || "").trim() && !String(profile.bio || "").trim()) {
-      return jsonResponse({ ok: true, mode: "candidate", needs_profile: true, matches: [] });
-    }
-
-    const matches = roles.map((role) => {
-      const scored = appScoreMatch(profile, role);
-      return {
-        title: role.title,
-        club_name: role.club_name,
-        category: role.category,
-        description: role.description,
-        commitment: role.commitment,
-        location: role.location,
-        score: scored.score,
-        matched_skills: scored.matched_skills,
-      };
-    }).sort((a, b) => b.score - a.score);
-
-    return jsonResponse({
-      ok: true,
-      mode: "candidate",
-      matches: matches.slice(0, 25),
-      message: matches.length ? "" : "No open roles are published yet.",
-    });
-  }
-
-  const ownedRoles = roles.filter((role) => role.owner_email === profile.email);
-  if (!ownedRoles.length) {
-    return jsonResponse({
-      ok: true,
-      mode: "club",
-      matches: [],
-      message: "Publish an open role to see candidate matches.",
-    });
-  }
-
-  const candidates = appCandidateRecords(accountSheet, profile.email);
-  const matches = [];
-
-  ownedRoles.forEach((role) => {
-    candidates.forEach((candidate) => {
-      const scored = appScoreMatch(candidate, role);
-      matches.push({
-        display_name: candidate.display_name,
-        school: candidate.school,
-        skills: candidate.skills,
-        bio: candidate.bio,
-        role_title: role.title,
-        score: scored.score,
-        matched_skills: scored.matched_skills,
-      });
-    });
-  });
-
-  matches.sort((a, b) => b.score - a.score);
-
-  return jsonResponse({
-    ok: true,
-    mode: "club",
-    matches: matches.slice(0, 25),
-    message: matches.length ? "" : "No verified candidate profiles are available yet.",
-  });
+function appRoleUpdate(params) {
+  const found = appOwnedRole(params);
+  const values = appRoleValues(params);
+  if (appRecord(found.sheet, found.row).Status === "Open" && values.Deadline && values.Deadline < appToday()) throw new Error("Choose a future deadline or close the role first.");
+  appWrite(found.sheet, found.row, values);
+  return jsonResponse({ ok: true });
 }
-
+function appRoleStatusUpdate(params) {
+  const found = appOwnedRole(params);
+  if (!["Open", "Closed"].includes(params.status)) throw new Error("Choose Open or Closed.");
+  const deadline = appDeadline(appRecord(found.sheet, found.row).Deadline);
+  if (params.status === "Open" && deadline && deadline < appToday()) throw new Error("Edit the expired deadline before reopening this role.");
+  appWrite(found.sheet, found.row, { Status: params.status });
+  return jsonResponse({ ok: true });
+}
 function appRoleRecords(sheet) {
-  const columns = appColumns(sheet);
-  if (sheet.getLastRow() < 2) return [];
-
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().map((row, index) => {
-    let roleId = String(row[columns["Role ID"] - 1] || "").trim();
-    if (!roleId) {
-      roleId = Utilities.getUuid();
-      sheet.getRange(index + 2, columns["Role ID"]).setValue(roleId);
-    }
-    return {
-    role_id: roleId,
-    owner_email: String(row[columns["Owner email"] - 1] || "").trim().toLowerCase(),
-    club_name: String(row[columns["Club name"] - 1] || ""),
-    title: String(row[columns["Role title"] - 1] || ""),
-    category: String(row[columns.Category - 1] || ""),
-    description: String(row[columns.Description - 1] || ""),
-    commitment: String(row[columns.Commitment - 1] || ""),
-    location: String(row[columns.Location - 1] || ""),
-    skills: String(row[columns.Skills - 1] || ""),
-    deadline: String(row[columns.Deadline - 1] || ""),
-    status: String(row[columns.Status - 1] || "Open"),
-    };
+  return appRows(sheet).map((row) => {
+    let roleId = String(row["Role ID"] || "");
+    if (!roleId) { roleId = Utilities.getUuid(); appWrite(sheet, row._row, { "Role ID": roleId }); }
+    return { role_id: roleId, owner_email: String(row["Owner email"] || "").toLowerCase(), club_name: String(row["Club name"] || ""), title: String(row["Role title"] || ""), category: String(row.Category || ""), description: String(row.Description || ""), commitment: String(row.Commitment || ""), location: String(row.Location || ""), skills: String(row.Skills || ""), deadline: appDeadline(row.Deadline), status: String(row.Status || "Open") };
   });
 }
-
-function appCandidateRecords(sheet, excludeEmail) {
-  const columns = appColumns(sheet);
-  if (sheet.getLastRow() < 2) return [];
-
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
-    .map((row) => ({
-      email: String(row[columns.Email - 1] || "").trim().toLowerCase(),
-      user_type: String(row[columns["User type"] - 1] || ""),
-      display_name: String(row[columns["Display name"] - 1] || ""),
-      school: String(row[columns.School - 1] || ""),
-      skills: String(row[columns.Skills - 1] || ""),
-      bio: String(row[columns.Bio - 1] || ""),
-      availability: String(row[columns.Availability - 1] || ""),
-      verified: String(row[columns.Verified - 1] || ""),
-    }))
-    .filter((candidate) => candidate.user_type === "candidate" && candidate.verified === "Yes" && candidate.email !== String(excludeEmail || "").toLowerCase());
+function appPublicRole(role) { const { owner_email, ...publicRole } = role; return publicRole; }
+function appPage(items, pageValue, size) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(pageValue) || 1)));
+  return { items: items.slice((page - 1) * size, page * size), total: items.length, page, pages };
 }
-
-function appApplicationCreate(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before applying." });
-  const candidate = appPublicProfile(found.sheet, found.row);
-  if (candidate.user_type !== "candidate") return jsonResponse({ ok: false, error: "Only candidate accounts can apply to roles." });
-  const roleSheet = appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]);
-  const roleColumns = appColumns(roleSheet);
-  const roleId = String(params.role_id || "").trim();
-  const roleRow = appFindRow(roleSheet, "Role ID", roleId);
-  if (!roleRow) return jsonResponse({ ok: false, error: "That role is no longer available." });
-  const role = appRoleRecords(roleSheet).find((item) => item.role_id === roleId);
-  if (!role || role.status !== "Open") return jsonResponse({ ok: false, error: "Applications are closed for this role." });
-  if (role.deadline && role.deadline < Utilities.formatDate(new Date(), SUMMARY_TIME_ZONE, "yyyy-MM-dd")) return jsonResponse({ ok: false, error: "The application deadline has passed." });
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
-  const appColumnsMap = appColumns(applications);
-  if (applications.getLastRow() >= 2) {
-    const existing = applications.getRange(2, 1, applications.getLastRow() - 1, applications.getLastColumn()).getValues();
-    if (existing.some((row) => String(row[appColumnsMap["Role ID"] - 1] || "") === roleId && String(row[appColumnsMap["Candidate email"] - 1] || "").toLowerCase() === candidate.email.toLowerCase())) return jsonResponse({ ok: false, error: "You already applied to this role." });
+function handleRolesList(params) {
+  params = params || {};
+  const query = String(params.query || "").trim().toLowerCase();
+  const roles = appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS)).filter(appRoleOpen).filter((role) => (!params.category || role.category === params.category) && (!query || [role.title, role.club_name, role.description, role.skills, role.location].join(" ").toLowerCase().includes(query))).reverse();
+  const page = appPage(roles, params.page, 12);
+  return jsonResponse({ ok: true, roles: page.items.map(appPublicRole), total: page.total, page: page.page, pages: page.pages });
+}
+function handleRoleDetail(params) {
+  const role = appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS)).find((item) => item.role_id === String(params.role_id || ""));
+  if (!role || !appRoleOpen(role)) throw new Error("This role is closed or no longer available.");
+  return jsonResponse({ ok: true, role: appPublicRole(role) });
+}
+function appCandidateRecords(sheet, excludeEmail) {
+  return appRows(sheet).filter((row) => row["User type"] === "candidate" && row.Verified === "Yes" && row["Profile visibility"] === "discoverable" && ["open", "limited"].includes(row.Availability) && String(row.Email).toLowerCase() !== String(excludeEmail).toLowerCase() && row["Display name"]).map((row) => ({ display_name: String(row["Display name"] || ""), school: String(row.School || ""), skills: String(row.Skills || ""), bio: String(row.Bio || "") }));
+}
+function appMatchesList(params) {
+  const found = appRequireAccount(params);
+  const profile = found.profile;
+  const roles = appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS)).filter(appRoleOpen);
+  const matches = [];
+  if (profile.user_type === "candidate") {
+    if (!profile.skills.trim() && !profile.bio.trim()) return jsonResponse({ ok: true, mode: "candidate", needs_profile: true, matches: [] });
+    roles.forEach((role) => { const scored = appScoreMatch(profile, role); if (scored.score > 0) matches.push({ ...appPublicRole(role), ...scored }); });
+  } else {
+    const candidates = appCandidateRecords(appSheet("Accounts", APP_ACCOUNT_HEADERS), profile.email);
+    roles.filter((role) => role.owner_email === profile.email).forEach((role) => candidates.forEach((candidate) => { const scored = appScoreMatch(candidate, role); if (scored.score > 0) matches.push({ ...candidate, role_title: role.title, ...scored }); }));
   }
-  const values = Array(applications.getLastColumn()).fill("");
-  values[appColumnsMap["Applied at"] - 1] = new Date();
-  values[appColumnsMap["Updated at"] - 1] = new Date();
-  values[appColumnsMap["Application ID"] - 1] = Utilities.getUuid();
-  values[appColumnsMap["Role ID"] - 1] = roleId;
-  values[appColumnsMap["Candidate email"] - 1] = candidate.email;
-  values[appColumnsMap["Candidate name"] - 1] = candidate.display_name;
-  values[appColumnsMap["Candidate school"] - 1] = candidate.school;
-  values[appColumnsMap["Candidate skills"] - 1] = candidate.skills;
-  values[appColumnsMap.Note - 1] = String(params.note || "").trim().slice(0, 1000);
-  values[appColumnsMap.Status - 1] = "Submitted";
-  values[appColumnsMap["Club email"] - 1] = role.owner_email;
-  applications.getRange(applications.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+  return jsonResponse({ ok: true, mode: profile.user_type, matches: matches.sort((a, b) => b.score - a.score).slice(0, 25), message: "No shared terms found yet. Add relevant skills or check back as new profiles and roles are added." });
+}
+function appApplicationCreate(params) {
+  const candidate = appRequireAccount(params).profile;
+  if (candidate.user_type !== "candidate") throw new Error("Switch to the student workspace to apply.");
+  if (!candidate.display_name.trim()) throw new Error("Save your name in your profile before applying.");
+  const roleId = String(params.role_id || "");
+  const role = appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS)).find((item) => item.role_id === roleId);
+  if (!role || !appRoleOpen(role)) throw new Error("Applications are closed for this role.");
+  if (role.owner_email === candidate.email) throw new Error("You cannot apply to your own role.");
+  const applications = appSheet("Applications", APP_APPLICATION_HEADERS);
+  if (appRows(applications).some((row) => row["Role ID"] === roleId && String(row["Candidate email"]).toLowerCase() === candidate.email)) throw new Error("You already applied to this role. Check your application tracker.");
+  const note = String(params.note || "").trim();
+  if (note.length > 1000) throw new Error("Keep your application note within 1,000 characters.");
+  appAppend(applications, { "Applied at": new Date(), "Updated at": new Date(), "Application ID": Utilities.getUuid(), "Role ID": roleId, "Candidate email": candidate.email, "Candidate name": candidate.display_name, "Candidate school": candidate.school, "Candidate skills": candidate.skills, Note: note, Status: "Submitted", "Club email": role.owner_email });
   return jsonResponse({ ok: true, message: "Your application was sent to the club." });
 }
-
+function appApplicationData(profile, params) {
+  const roles = appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS));
+  const items = appRows(appSheet("Applications", APP_APPLICATION_HEADERS)).filter((row) => String(row[profile.user_type === "club" ? "Club email" : "Candidate email"]).toLowerCase() === profile.email).reverse().map((row) => {
+    const role = roles.find((item) => item.role_id === row["Role ID"]);
+    return { application_id: String(row["Application ID"]), role_id: String(row["Role ID"]), role_title: role ? role.title : "Role", club_name: role ? role.club_name : "Club", candidate_name: String(row["Candidate name"] || ""), candidate_school: String(row["Candidate school"] || ""), candidate_skills: String(row["Candidate skills"] || ""), note: String(row.Note || ""), status: String(row.Status || "Submitted"), applied_at: new Date(row["Applied at"]).toISOString(), updated_at: new Date(row["Updated at"] || row["Applied at"]).toISOString() };
+  });
+  const page = appPage(items, params.page, 12);
+  return { applications: page.items, total: page.total, page: page.page, pages: page.pages };
+}
 function appApplicationsList(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before viewing applications." });
-  const profile = appPublicProfile(found.sheet, found.row);
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
-  const columns = appColumns(applications);
-  const rows = applications.getLastRow() < 2 ? [] : applications.getRange(2, 1, applications.getLastRow() - 1, applications.getLastColumn()).getValues();
-  const output = rows.map((row) => ({ application_id: String(row[columns["Application ID"] - 1] || ""), applied_at: String(row[columns["Applied at"] - 1] || ""), updated_at: String(row[columns["Updated at"] - 1] || ""), role_id: String(row[columns["Role ID"] - 1] || ""), candidate_email: String(row[columns["Candidate email"] - 1] || ""), candidate_name: String(row[columns["Candidate name"] - 1] || ""), candidate_school: String(row[columns["Candidate school"] - 1] || ""), candidate_skills: String(row[columns["Candidate skills"] - 1] || ""), note: String(row[columns.Note - 1] || ""), status: String(row[columns.Status - 1] || "Submitted"), club_email: String(row[columns["Club email"] - 1] || "") })).filter((item) => profile.user_type === "club" ? item.club_email === profile.email : item.candidate_email === profile.email);
-  const roles = appRoleRecords(appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]));
-  output.forEach((item) => { const role = roles.find((candidateRole) => candidateRole.role_id === item.role_id); item.role_title = role ? role.title : "Role"; item.club_name = role ? role.club_name : "Club"; });
-  return jsonResponse({ ok: true, applications: output.slice(-50).reverse() });
+  const profile = appRequireAccount(params).profile;
+  return jsonResponse({ ok: true, ...appApplicationData(profile, params) });
 }
-
-
 function appApplicationStatusUpdate(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before updating applications." });
-  const profile = appPublicProfile(found.sheet, found.row);
-  const applicationId = String(params.application_id || "").trim();
-  const nextStatus = String(params.status || "").trim();
-  const allowedStatuses = ["Submitted", "Shortlisted", "Accepted", "Rejected", "Withdrawn"];
-  if (!allowedStatuses.includes(nextStatus)) return jsonResponse({ ok: false, error: "That application status is not supported." });
-
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
-  const columns = appColumns(applications);
-  const row = appFindRow(applications, "Application ID", applicationId);
-  if (!row) return jsonResponse({ ok: false, error: "Application not found." });
-  const clubEmail = String(applications.getRange(row, columns["Club email"]).getValue() || "").trim().toLowerCase();
-  const candidateEmail = String(applications.getRange(row, columns["Candidate email"]).getValue() || "").trim().toLowerCase();
-  const isClub = profile.user_type === "club" && clubEmail === profile.email;
-  const isCandidate = profile.user_type === "candidate" && candidateEmail === profile.email;
-  if (!isClub && !isCandidate) return jsonResponse({ ok: false, error: "You do not have access to this application." });
-  if (isCandidate && nextStatus !== "Withdrawn") return jsonResponse({ ok: false, error: "Candidates can only withdraw their own application." });
-  const currentStatus = String(applications.getRange(row, columns.Status).getValue() || "Submitted");
-  if (isCandidate && currentStatus !== "Submitted" && currentStatus !== "Shortlisted") return jsonResponse({ ok: false, error: "This application can no longer be withdrawn." });
-  applications.getRange(row, columns.Status).setValue(nextStatus);
-  applications.getRange(row, columns["Updated at"]).setValue(new Date());
-  return jsonResponse({ ok: true, status: nextStatus });
+  const profile = appRequireAccount(params).profile;
+  const sheet = appSheet("Applications", APP_APPLICATION_HEADERS);
+  const row = appFindRow(sheet, "Application ID", params.application_id);
+  if (!row) throw new Error("Application not found.");
+  const record = appRecord(sheet, row);
+  const isClub = profile.user_type === "club" && String(record["Club email"]).toLowerCase() === profile.email;
+  const isCandidate = profile.user_type === "candidate" && String(record["Candidate email"]).toLowerCase() === profile.email;
+  if (!isClub && !isCandidate) throw new Error("You do not have access to this application.");
+  const current = String(record.Status || "Submitted");
+  const next = String(params.status || "");
+  const transitions = isClub ? { Submitted: ["Shortlisted", "Accepted", "Rejected"], Shortlisted: ["Accepted", "Rejected"] } : { Submitted: ["Withdrawn"], Shortlisted: ["Withdrawn"] };
+  if (!(transitions[current] || []).includes(next)) throw new Error("This application can no longer be changed to that status. Refresh your workspace.");
+  appWrite(sheet, row, { Status: next, "Updated at": new Date() });
+  return jsonResponse({ ok: true, status: next });
 }
-
 function appMessageContext(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return null;
-  const profile = appPublicProfile(found.sheet, found.row);
-  const applicationId = String(params.application_id || "").trim();
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
-  const columns = appColumns(applications);
-  const row = appFindRow(applications, "Application ID", applicationId);
-  if (!row) return null;
-  const clubEmail = String(applications.getRange(row, columns["Club email"]).getValue() || "").trim().toLowerCase();
-  const candidateEmail = String(applications.getRange(row, columns["Candidate email"]).getValue() || "").trim().toLowerCase();
-  const status = String(applications.getRange(row, columns.Status).getValue() || "Submitted");
-  const allowed = (profile.email === clubEmail || profile.email === candidateEmail) && status === "Accepted";
-  if (!allowed) return null;
-  return { profile, applications, columns, row, clubEmail, candidateEmail };
+  const profile = appRequireAccount(params).profile;
+  const sheet = appSheet("Applications", APP_APPLICATION_HEADERS);
+  const row = appFindRow(sheet, "Application ID", params.application_id);
+  if (!row) throw new Error("Application not found.");
+  const record = appRecord(sheet, row);
+  const clubEmail = String(record["Club email"]).toLowerCase();
+  const candidateEmail = String(record["Candidate email"]).toLowerCase();
+  if (record.Status !== "Accepted" || ![clubEmail, candidateEmail].includes(profile.email)) throw new Error("Messaging is available to participants after an application is accepted.");
+  return { profile, clubEmail, candidateEmail };
 }
-
 function appMessagesList(params) {
   const context = appMessageContext(params);
-  if (!context) return jsonResponse({ ok: false, error: "Messaging is available after an application is accepted." });
-  const messages = appSheet("Messages", ["Message ID", "Sent at", "Application ID", "Sender email", "Recipient email", "Body", "Read"]);
-  const columns = appColumns(messages);
-  const rows = messages.getLastRow() < 2 ? [] : messages.getRange(2, 1, messages.getLastRow() - 1, messages.getLastColumn()).getValues();
-  const output = rows.map((row) => ({
-    application_id: String(row[columns["Application ID"] - 1] || ""),
-    message_id: String(row[columns["Message ID"] - 1] || ""),
-    sent_at: String(row[columns["Sent at"] - 1] || ""),
-    sender_email: String(row[columns["Sender email"] - 1] || ""),
-    body: String(row[columns.Body - 1] || ""),
-  })).filter((item) => item.application_id === String(params.application_id || ""));
-  return jsonResponse({ ok: true, messages: output.slice(-100) });
+  const rows = appRows(appSheet("Messages", APP_MESSAGE_HEADERS)).filter((row) => row["Application ID"] === params.application_id).reverse();
+  const page = appPage(rows, params.page, 50);
+  return jsonResponse({ ok: true, page: page.page, pages: page.pages, total: page.total, messages: page.items.reverse().map((row) => ({ message_id: String(row["Message ID"]), sender_email: String(row["Sender email"]), sent_at: new Date(row["Sent at"]).toISOString(), body: String(row.Body || "") })) });
 }
-
-
 function appMessageSend(params) {
   const context = appMessageContext(params);
-  if (!context) return jsonResponse({ ok: false, error: "Messaging is available after an application is accepted." });
-  const body = String(params.body || "").trim().slice(0, 2000);
-  if (!body) return jsonResponse({ ok: false, error: "Write a message before sending." });
-  const messages = appSheet("Messages", ["Message ID", "Sent at", "Application ID", "Sender email", "Recipient email", "Body", "Read"]);
-  const columns = appColumns(messages);
-  const sender = context.profile.email;
-  const recipient = sender === context.clubEmail ? context.candidateEmail : context.clubEmail;
-  const values = Array(messages.getLastColumn()).fill("");
-  values[columns["Message ID"] - 1] = Utilities.getUuid();
-  values[columns["Sent at"] - 1] = new Date();
-  values[columns["Application ID"] - 1] = String(params.application_id || "").trim();
-  values[columns["Sender email"] - 1] = sender;
-  values[columns["Recipient email"] - 1] = recipient;
-  values[columns.Body - 1] = body;
-  values[columns.Read - 1] = "No";
-  messages.getRange(messages.getLastRow() + 1, 1, 1, values.length).setValues([values]);
-  return jsonResponse({ ok: true, message: "Message sent." });
+  const body = String(params.body || "").trim();
+  if (!body || body.length > 2000) throw new Error("Write a message of up to 2,000 characters.");
+  appAppend(appSheet("Messages", APP_MESSAGE_HEADERS), { "Message ID": Utilities.getUuid(), "Sent at": new Date(), "Application ID": String(params.application_id), "Sender email": context.profile.email, "Recipient email": context.profile.email === context.clubEmail ? context.candidateEmail : context.clubEmail, Body: body, Read: "No" });
+  return jsonResponse({ ok: true });
 }
-
 function appDashboardData(params) {
-  const found = appAuthorizedRow(String(params.token || ""));
-  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before viewing your dashboard." });
-  const profile = appPublicProfile(found.sheet, found.row);
-  const roles = appRoleRecords(appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]));
-  const applicationsResult = appApplicationsList({ token: params.token });
-  const parsed = JSON.parse(applicationsResult.getContent());
-  const applications = parsed.applications || [];
-  if (profile.user_type === "candidate") return jsonResponse({ ok: true, mode: "candidate", profile, applications, roles: [] });
-  const ownedRoles = roles.filter((role) => role.owner_email === profile.email);
-  return jsonResponse({ ok: true, mode: "club", profile, applications, roles: ownedRoles, applicant_count: applications.length });
+  const profile = appRequireAccount(params).profile;
+  const roles = profile.user_type === "club" ? appRoleRecords(appSheet("Roles", APP_ROLE_HEADERS)).filter((role) => role.owner_email === profile.email).reverse() : [];
+  const page = appPage(roles, params.role_page, 6);
+  return jsonResponse({ ok: true, mode: profile.user_type, ...appApplicationData(profile, params), roles: page.items.map((role) => ({ ...appPublicRole(role), expired: Boolean(role.deadline && role.deadline < appToday()) })), role_total: page.total, role_page: page.page, role_pages: page.pages });
 }
-
 function appTokenize(text) {
   const stopWords = ["the", "and", "for", "with", "from", "that", "this", "your", "you", "are", "will", "their", "role", "club", "open", "person", "someone", "into", "what", "have", "has", "our"];
-  return Array.from(new Set(String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((term) => term.length > 2 && !stopWords.includes(term))));
+  return Array.from(new Set((String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9+#]*/g) || []).filter((term) => term.length >= 2 && !stopWords.includes(term))));
 }
-
 function appScoreMatch(profile, role) {
-  const profileTerms = new Set(appTokenize([profile.skills, profile.bio, profile.school].join(" ")));
-  const coreTerms = appTokenize([role.title, role.category].join(" "));
-  const detailTerms = appTokenize([role.description, role.commitment].join(" "));
-  const matchedCore = coreTerms.filter((term) => profileTerms.has(term));
-  const matchedDetail = detailTerms.filter((term) => profileTerms.has(term));
-  const denominator = Math.max(1, coreTerms.length * 2 + detailTerms.length);
-  const score = Math.min(99, Math.round(((matchedCore.length * 2) + matchedDetail.length) / denominator * 100));
-  return {
-    score,
-    matched_skills: Array.from(new Set(matchedCore.concat(matchedDetail))).slice(0, 6),
-  };
+  const terms = new Set(appTokenize([profile.skills, profile.bio].join(" ")));
+  const skills = appTokenize(role.skills);
+  const context = appTokenize([role.title, role.category, role.description].join(" ")).filter((term) => !skills.includes(term));
+  const sharedSkills = skills.filter((term) => terms.has(term));
+  const sharedContext = context.filter((term) => terms.has(term));
+  const denominator = skills.length * 3 + context.length;
+  return { score: denominator ? Math.round((sharedSkills.length * 3 + sharedContext.length) / denominator * 100) : 0, matched_skills: sharedSkills.concat(sharedContext).slice(0, 8) };
 }
 
 function ensureHeaders(sheet) {

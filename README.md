@@ -1,6 +1,6 @@
 # clubyclub landing page
 
-A responsive one-page marketing site for **clubyclub**, a marketplace that helps student clubs find verified, dependable officers and helps students discover leadership opportunities.
+A responsive website and recruitment workspace for **clubyclub**. Students can browse roles and apply; clubs can publish openings and manage applicants. Email verification confirms inbox access, not qualifications or school affiliation. Hosted at https://stavan-g.github.io/clubyclub/ on GitHub Pages.
 
 ## Preview locally
 
@@ -15,8 +15,8 @@ Then open `http://localhost:4173` in a browser.
 ## Files
 
 - `index.html` — semantic page structure and content
-- `styles.css` — responsive design, animations, and component styles
-- `script.js` — mobile menu, filtering, Google Sheet submission, and scroll interactions
+- `styles.css` — shared responsive styles and homepage layout
+- `script.js` — mobile menu and interest-list submission
 - `config.js` — the deployed Google Apps Script endpoint
 - `google-apps-script.gs` — server-side code that validates and saves signups
 - `favicon.svg` — browser icon
@@ -60,4 +60,27 @@ After the next frontend deployment:
 5. Visit `app.html`, request a verification code, and confirm the new `Accounts` tab appears.
 6. Create a club account, save a profile, publish a test role, then check the `Roles` tab and public role feed.
 
-The first account verification creates the `Accounts` and `Roles` tabs automatically. This is an MVP passwordless email-code flow; before a larger public launch, add rate limiting, token expiry/rotation, account deletion, moderation, and a production database/authentication provider.
+The first account verification creates the `Accounts` and `Roles` tabs automatically. The passwordless email-code flow includes a one-minute resend cooldown, five code requests per email per hour, five incorrect attempts per code, a 40-request global hourly cap, hashed codes and tokens, seven-day sessions, and server-side sign-out. Old sessions require a new sign-in after the v2 release. Before a larger public launch, consider account deletion tools, moderation, and a production database/authentication provider.
+
+
+## Workspace v2
+
+- Profiles are private by default, including existing profiles with no visibility setting. Candidates must explicitly opt into discovery. “Not right now” always excludes candidates from club matching. Applying shares a snapshot of name, school, skills, and the optional note regardless of matching visibility.
+- Only authenticated account settings can change workspace type. Student and club views show relevant tools; switching retains all records.
+- Clubs can create, edit, close, and reopen their own roles. Expired and closed roles disappear from discovery and matching and reject new applications. Deadlines close at the end of the chosen date in America/Los_Angeles.
+- Role details have shareable `app.html?role=ROLE_ID#roles` links, an accessible modal, and an application form. Duplicate applications are rejected atomically, including after withdrawal.
+- Requested skills have triple weight in shared-term scores. Other title, category, and description terms have single weight. Scores are not predictions or qualification checks.
+- Submitted applications can become Shortlisted, Accepted, or Rejected. Shortlisted applications can become Accepted or Rejected. Candidates can withdraw Submitted or Shortlisted applications. Accepted, Rejected, and Withdrawn are final. Accepted participants can exchange messages.
+- Roles and applications paginate in groups of 12, owned roles in groups of 6, and conversations in groups of 50. Dashboard totals cover the entire accessible collection.
+- New Sheet columns are added automatically without deleting existing records. Application writes use a script lock. User-entered formulas are stored as text.
+
+Run the backend and deployment regression tests:
+
+```bash
+node --check < google-apps-script.gs
+node --check app.js
+node --check script.js
+node --test scripts/backend.test.mjs scripts/deploy-apps-script.test.mjs
+```
+
+Optional browser checks require Playwright (`npm install --no-save playwright`, then `npx playwright install chromium`). Run `node scripts/browser-check.mjs`; set `CHROMIUM_EXECUTABLE` to use an existing Chromium binary. These checks execute the real backend against in-memory Google service substitutes and intercept all service requests. They create no live accounts, send no real emails, and write no live Sheet records. Browser checks cover public and authenticated layouts at 320, 375/390, 600, 768, 1024, and 1440 pixels, keyboard navigation, application and club management flows, pagination, messaging, and session synchronization.

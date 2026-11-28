@@ -6,6 +6,10 @@ on:
     paths:
       - google-apps-script.gs
       - config.js
+      - app.js
+      - script.js
+      - scripts/backend-fixture.mjs
+      - scripts/backend.test.mjs
       - apps-script.deploy.json
       - scripts/deploy-apps-script.mjs
       - scripts/deploy-apps-script.test.mjs
@@ -42,7 +46,8 @@ jobs:
         run: |
           node --check < google-apps-script.gs
           node --check app.js
-          node --test scripts/deploy-apps-script.test.mjs
+          node --check script.js
+          node --test scripts/backend.test.mjs scripts/deploy-apps-script.test.mjs
       - name: Check Google authorization is configured
         id: auth
         env:

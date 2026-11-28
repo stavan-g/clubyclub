@@ -20,7 +20,7 @@
 <li>
 <strong>Interest list:</strong> your email, signup choice, selected role, submission timestamps, browser user-agent information, and signup or email-delivery status.</li>
 <li>
-<strong>Accounts and profiles:</strong> your email, account type, name, school or community, skills, bio, availability, verification status, account creation time, verification code and expiry, and session token.</li>
+<strong>Accounts and profiles:</strong> your email, account type, name, school or community, skills, bio, availability, profile visibility, verification status, account creation time, hashed verification code and expiry, code request timestamps and counts, incorrect verification attempts, and a hashed session token with an expiry. We also keep an aggregate hourly code-request counter to limit email abuse.</li>
 <li>
 <strong>Role listings:</strong> the posting account’s email, club name, title, category, description, commitment, location, requested skills, deadline, status, identifiers, and creation time.</li>
 <li>
@@ -34,9 +34,9 @@
 <h2>Who can see it</h2>
 <ul>
 <li>
-<strong>Site visitors:</strong> published role details are publicly available.</li>
+<strong>Site visitors:</strong> open role details are publicly available until a club closes the role or its deadline passes. Deadlines use Pacific time. Closing a role does not delete existing applications or messages.</li>
 <li>
-<strong>Club accounts:</strong> candidate names, schools, skills, and bios may appear in matching results, including before the candidate applies. Selecting an availability option does not currently hide a profile from matching.</li>
+<strong>Club accounts:</strong> candidate profiles start private. Names, schools, skills, and bios appear in club matching only when a candidate selects “Discoverable in club matching” and is open to opportunities or has limited availability. Selecting “Not right now” removes the candidate from matching. Choosing private or changing availability does not remove information already shared through an application.</li>
 <li>
 <strong>Application participants:</strong> an application is available to its candidate and the receiving club. Application records include their email addresses and the candidate’s submitted details. Messaging is available to those participants after acceptance.</li>
 <li>
@@ -44,10 +44,10 @@
 </ul>
 <p>Only include information you are comfortable sharing in a profile, public listing, or application. Messages are stored for the service and are not end-to-end encrypted.</p>
 <h2>Browser storage and tracking</h2>
-<p>The app stores your email and session token in your browser’s local storage to keep you signed in. Clearing this site’s browser data removes those local values; it does not delete server records. The site code does not include advertising pixels or third-party analytics, and does not track browsing across other websites. It does not change its behavior in response to a browser’s Do Not Track signal. GitHub and Google may process technical data under their own policies.</p>
+<p>The app stores your session token in your browser’s local storage to keep you signed in for up to seven days. The server stores a hash of that token. Signing out revokes the active server session and removes the browser token. A new sign-in replaces the previous session. Verification codes expire after 15 minutes, with resend and attempt limits. Existing sessions from before these controls were introduced require a fresh sign-in. Clearing this site’s browser data removes local values; it does not delete your account or other server records. The site code does not include advertising pixels or third-party analytics, and does not track browsing across other websites. It does not change its behavior in response to a browser’s Do Not Track signal. GitHub and Google may process technical data under their own policies.</p>
 <p>Provider information: <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy statement</a> and <a href="https://policies.google.com/privacy">Google privacy policy</a>.</p>
 <h2>Retention and your choices</h2>
-<p>The current service does not automatically delete account, interest-list, role, application, or message records on a fixed schedule. Records remain until the operator removes them. You can edit your profile in the app. To request access, correction, removal, or an end to interest-list contact, email <a href="mailto:clubyclub.ops@gmail.com">clubyclub.ops@gmail.com</a> from the address associated with your account or signup. We may need to verify that the request relates to your information. Removing browser data alone does not close an account.</p>
+<p>The current service does not automatically delete account, interest-list, role, application, or message records on a fixed schedule. Records remain until the operator removes them. You can edit your profile, change its visibility and availability, switch workspace type, and sign out in the app. Switching workspace type preserves your roles and applications. Clubs can edit, close, and reopen their own roles. Candidates can withdraw submitted or shortlisted applications; withdrawal, acceptance, and rejection are final in the current workspace. To request access, correction, removal, or an end to interest-list contact, email <a href="mailto:clubyclub.ops@gmail.com">clubyclub.ops@gmail.com</a> from the address associated with your account or signup. We may need to verify that the request relates to your information. Removing browser data alone does not close an account.</p>
 <h2>Updates to this policy</h2>
 <p>Changes will be published on this page with an updated effective date. Review this page before providing additional information or using new features.</p></main><footer class="site-footer"><div class="footer-brand">
 <a class="brand" href="index.html" aria-label="clubyclub home"><img src="favicon.svg" width="32" height="32" alt=""><span>clubyclub</span></a><p>Student clubs. Open roles. A place to contribute.</p>
