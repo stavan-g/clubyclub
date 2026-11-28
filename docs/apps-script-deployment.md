@@ -1,0 +1,38 @@
+## Automatic Apps Script deployment
+
+The `Deploy Apps Script` GitHub Actions workflow connects this repository to the existing Clubyclub Apps Script project. The project ID is in `apps-script.deploy.json`; the deployment ID comes from the live `/exec` URL in `config.js`. The authorized account email is supplied separately as a repository secret.
+
+### One-time Google authorization
+
+1. Sign in with the Google account that owns the existing deployment and enable the Google Apps Script API at <https://script.google.com/home/usersettings>.
+2. Install Node.js 20 or later on your computer if needed. Run this in Terminal and complete Google's sign-in using that same account:
+
+   ```bash
+   npx --yes @google/clasp@3 login --user clubyclub --extra-scopes https://www.googleapis.com/auth/userinfo.email
+   ```
+
+3. Copy only the `clubyclub` authorization from the generated local credential file. On macOS, this command places it on the clipboard without printing it:
+
+   ```bash
+   node -e 'const fs=require("node:fs"),os=require("node:os");const c=JSON.parse(fs.readFileSync(os.homedir()+"/.clasprc.json","utf8"));if(!c.tokens?.clubyclub?.refresh_token)process.exit(1);process.stdout.write(JSON.stringify({tokens:{clubyclub:c.tokens.clubyclub}}));' | pbcopy
+   ```
+
+4. Open <https://github.com/stavan-g/clubyclub/settings/secrets/actions>. Choose **New repository secret**, name it `CLASPRC_JSON`, paste the clipboard contents, and save. Add a second secret named `APPS_SCRIPT_OWNER_EMAIL` with the email address of the account used for Google sign-in. Do not paste credentials into chat or commit them to the repository.
+5. In **Actions → Deploy Apps Script → Run workflow**, choose `check`. This verifies the Google account, project, target backend file and existing deployment without changing code.
+6. After `check` succeeds, run the workflow with `deploy` to publish the current repository backend. Subsequent backend changes pushed to `main` deploy automatically. Frontend-only changes do not trigger an Apps Script deployment.
+
+Until both secrets are present, the workflow only validates code and reports that Google authorization is pending. If Google authorization is revoked or expires, repeat the login and replace the credential secret. New permissions used by future backend changes may require approval in the Apps Script editor.
+
+### What the deployment changes
+
+The workflow uses the credentials created by clasp to call Google's Apps Script API. It reads the existing project, identifies the single Clubyclub file containing `doPost`, and replaces that file with `google-apps-script.gs`. It preserves the remote filename, manifest, and other script files. If the editor contains changes that are not in the currently deployed version, it saves those contents as a backup version first.
+
+It then creates a version, updates the existing deployment, and verifies the version number. The live URL stays the same. The previous live version number is recorded in the workflow log, allowing rollback through **Deploy → Manage deployments**. Deployment does not send test emails, create test applications, or modify Sheet records. A connection check is not an end-to-end feature test.
+
+Run the deployment tests locally with:
+
+```bash
+node --test scripts/deploy-apps-script.test.mjs
+```
+
+Official references: [Apps Script CLI and authorization](https://github.com/google/clasp), [Apps Script content API](https://developers.google.com/apps-script/api/reference/rest/v1/projects/updateContent), [deployment API](https://developers.google.com/apps-script/api/reference/rest/v1/projects.deployments/update), and [GitHub Actions secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).

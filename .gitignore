@@ -1,0 +1,5 @@
+# Google authorization files must never be committed.
+.clasprc.json
+.clasprc*.json
+client_secret*.json
+node_modules/
