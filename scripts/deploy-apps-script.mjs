@@ -2,6 +2,7 @@ import { readFile, appendFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -50,13 +51,61 @@ function fingerprint(files) {
   return JSON.stringify(editableFiles(files).sort((a, b) => a.name.localeCompare(b.name)));
 }
 
-export async function deploy({ config, endpointConfig, source, secret, mode = 'check', fetchImpl = fetch, revision = 'manual', log = console.log }) {
+function errorHint(status, payload) {
+  const reasons = (payload?.error?.details || []).map((detail) => detail.reason);
+  if (payload?.error === 'invalid_grant') return 'Google authorization expired or was revoked. Sign in with clasp again and update CLASPRC_JSON.';
+  if (status === 401) return 'Google authorization was rejected. Sign in with clasp again and update CLASPRC_JSON.';
+  if (status === 403 && reasons.includes('SERVICE_DISABLED')) return 'Enable the named API in the OAuth client Google Cloud project and the Apps Script API user setting.';
+  if (status === 403 && reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')) return 'The Google authorization is missing a required scope. Sign in with clasp again and replace CLASPRC_JSON.';
+  if (status === 403) return 'Google denied access. Check the authorized account, API enablement, and project permissions.';
+  if (status === 404) return 'The configured script or deployment was not found for this Google account.';
+  if (status === 429) return 'Google is rate limiting requests. Wait before running the connection check again.';
+  if (status >= 500) return 'Google returned a server error. This does not establish an account or permissions problem.';
+  return 'Google rejected the request. Check the operation and status above.';
+}
+
+export async function requestGoogleJson(url, options = {}, {
+  operation = 'Google API request', fetchImpl = fetch, log = console.log,
+  wait = delay, random = Math.random, retryable = (options.method || 'GET') === 'GET',
+} = {}) {
+  const maxAttempts = retryable ? 5 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(30000) });
+    } catch {
+      if (attempt === maxAttempts) throw new Error(`${operation}: network request failed after ${attempt} attempt(s).`);
+      const pause = 1000 * 2 ** (attempt - 1) + Math.floor(random() * 250);
+      log(`${operation}: network request failed; retrying in ${pause} ms (${attempt}/${maxAttempts}).`);
+      await wait(pause);
+      continue;
+    }
+    if (response.ok) return response.json();
+    const transient = [408, 429, 500, 502, 503, 504].includes(response.status);
+    if (transient && attempt < maxAttempts) {
+      const minimum = response.status === 429 ? 30000 : 1000;
+      const retryAfter = Number(response.headers?.get?.('retry-after')) || 0;
+      const pause = Math.min(60000, Math.max(minimum * 2 ** (attempt - 1), retryAfter * 1000) + Math.floor(random() * 250));
+      log(`${operation}: HTTP ${response.status}; retrying in ${pause} ms (${attempt}/${maxAttempts}).`);
+      await wait(pause);
+      continue;
+    }
+    let payload;
+    try { payload = await response.json(); } catch { /* Some Google errors are HTML. */ }
+    // Do not print Google's raw response, credentials, request headers, or account email.
+    const canonical = String(payload?.error?.status || '');
+    const code = /^[A-Z_]{3,40}$/.test(canonical) ? ` ${canonical}` : '';
+    throw new Error(`${operation} failed (HTTP ${response.status}${code}) after ${attempt} attempt(s). ${errorHint(response.status, payload)}`);
+  }
+}
+
+export async function deploy({ config, endpointConfig, source, secret, mode = 'check', fetchImpl = fetch, revision = 'manual', log = console.log, wait = delay, random = Math.random }) {
   if (!['check', 'deploy'].includes(mode)) throw new Error('Choose check or deploy.');
   if (!/^[\w-]+$/.test(config.scriptId || '')) throw new Error('The Script ID is missing or invalid.');
   if (!config.expectedEmail?.trim()) throw new Error('Set the APPS_SCRIPT_OWNER_EMAIL repository secret before connecting.');
   const { deploymentId, endpoint } = deploymentFromConfig(endpointConfig);
   const credential = readCredential(secret, config.authUser);
-  const tokenResponse = await fetchImpl('https://oauth2.googleapis.com/token', {
+  const tokenResult = await requestGoogleJson('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -65,33 +114,26 @@ export async function deploy({ config, endpointConfig, source, secret, mode = 'c
       refresh_token: credential.refresh_token,
       grant_type: 'refresh_token',
     }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!tokenResponse.ok) throw new Error('Google authorization failed. Sign in with clasp again and replace CLASPRC_JSON.');
-  const token = (await tokenResponse.json()).access_token;
+  }, { operation: 'Refresh Google authorization', fetchImpl, log, wait, random, retryable: true });
+  const token = tokenResult.access_token;
   if (!token) throw new Error('Google did not return an access token.');
 
-  async function request(url, method = 'GET', body) {
-    const response = await fetchImpl(url, {
+  async function request(url, method = 'GET', body, operation = 'Google API request') {
+    return requestGoogleJson(url, {
       method,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) {
-      throw new Error(`Google API request failed (${response.status}). Check the signed-in account, Apps Script API setting, and project permissions.`);
-    }
-    return response.json();
+    }, { operation, fetchImpl, log, wait, random });
   }
 
-  const user = await request('https://www.googleapis.com/oauth2/v2/userinfo');
+  const user = await request('https://www.googleapis.com/oauth2/v2/userinfo', 'GET', undefined, 'Verify authorized Google account');
   if (user.email?.toLowerCase() !== config.expectedEmail?.toLowerCase()) {
     throw new Error('Authorize with the Google account configured in APPS_SCRIPT_OWNER_EMAIL. No code was uploaded.');
   }
   const base = `https://script.googleapis.com/v1/projects/${config.scriptId}`;
   const [content, current] = await Promise.all([
-    request(`${base}/content`),
-    request(`${base}/deployments/${deploymentId}`),
+    request(`${base}/content`, 'GET', undefined, 'Read Apps Script project files'),
+    request(`${base}/deployments/${deploymentId}`, 'GET', undefined, 'Read existing live deployment'),
   ]);
   const webapp = current.entryPoints?.find((entry) => entry.entryPointType === 'WEB_APP');
   if (!webapp || webapp.webApp?.url !== endpoint || !current.deploymentConfig?.versionNumber) {
@@ -104,17 +146,17 @@ export async function deploy({ config, endpointConfig, source, secret, mode = 'c
     return { mode, versionNumber: current.deploymentConfig.versionNumber, endpoint };
   }
 
-  const unchanged = await request(`${base}/content`);
+  const unchanged = await request(`${base}/content`, 'GET', undefined, 'Check for concurrent editor changes');
   if (fingerprint(unchanged.files) !== fingerprint(content.files)) {
     throw new Error('The Apps Script editor changed during preparation. Run the deployment again.');
   }
-  const previous = await request(`${base}/content?versionNumber=${current.deploymentConfig.versionNumber}`);
+  const previous = await request(`${base}/content?versionNumber=${current.deploymentConfig.versionNumber}`, 'GET', undefined, 'Read previous live version');
   if (fingerprint(previous.files) !== fingerprint(content.files)) {
-    const backup = await request(`${base}/versions`, 'POST', { description: 'Backup before GitHub deployment' });
+    const backup = await request(`${base}/versions`, 'POST', { description: 'Backup before GitHub deployment' }, 'Back up unpublished editor changes');
     log(`Saved the previous editor contents as version ${backup.versionNumber}.`);
   }
-  await request(`${base}/content`, 'PUT', { files: plan.files });
-  const version = await request(`${base}/versions`, 'POST', { description: `GitHub ${revision.slice(0, 12)}` });
+  await request(`${base}/content`, 'PUT', { files: plan.files }, 'Upload backend code');
+  const version = await request(`${base}/versions`, 'POST', { description: `GitHub ${revision.slice(0, 12)}` }, 'Create backend version');
   if (!Number.isInteger(version.versionNumber)) throw new Error('Google did not create a version. The live deployment was not changed.');
   const deploymentConfig = {
     scriptId: config.scriptId,
@@ -122,8 +164,8 @@ export async function deploy({ config, endpointConfig, source, secret, mode = 'c
     description: `Clubyclub GitHub ${revision.slice(0, 12)}`,
     versionNumber: version.versionNumber,
   };
-  await request(`${base}/deployments/${deploymentId}`, 'PUT', { deploymentConfig });
-  const verified = await request(`${base}/deployments/${deploymentId}`);
+  await request(`${base}/deployments/${deploymentId}`, 'PUT', { deploymentConfig }, 'Update live deployment');
+  const verified = await request(`${base}/deployments/${deploymentId}`, 'GET', undefined, 'Verify live deployment');
   if (verified.deploymentConfig?.versionNumber !== version.versionNumber) {
     throw new Error('Deployment verification failed. Check Manage deployments before retrying.');
   }
@@ -150,5 +192,11 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+  main().catch(async (error) => {
+    console.error(error.message);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `Apps Script connection/deployment failed:\n\n${error.message}\n`);
+    }
+    process.exitCode = 1;
+  });
 }

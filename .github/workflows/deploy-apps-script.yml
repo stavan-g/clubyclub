@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -54,10 +55,25 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Awaiting Google authorization: add the CLASPRC_JSON and APPS_SCRIPT_OWNER_EMAIL Actions secrets. No Apps Script code was changed." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Choose check or deploy
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          mode=check
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="$REQUESTED_MODE"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            changed=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- google-apps-script.gs config.js)
+            if [ -n "$changed" ]; then mode=deploy; fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Check connection or deploy
         if: steps.auth.outputs.ready == 'true'
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           APPS_SCRIPT_OWNER_EMAIL: ${{ secrets.APPS_SCRIPT_OWNER_EMAIL }}
-          DEPLOY_MODE: ${{ github.event_name == 'push' && 'deploy' || inputs.mode }}
+          DEPLOY_MODE: ${{ steps.mode.outputs.mode }}
         run: node scripts/deploy-apps-script.mjs "$DEPLOY_MODE"

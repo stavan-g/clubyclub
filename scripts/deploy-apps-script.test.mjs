@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deploy, prepareContent, readCredential } from './deploy-apps-script.mjs';
+import { deploy, prepareContent, readCredential, requestGoogleJson } from './deploy-apps-script.mjs';
 
 const config = { scriptId: 'test-script', authUser: 'clubyclub', expectedEmail: 'owner@example.com' };
 const endpoint = 'https://script.google.com/macros/s/test-deployment/exec';
@@ -108,5 +108,89 @@ test('credentials must include a refresh token for the named account', () => {
 
 test('deployment API failures cannot be reported as success', async () => {
   const h = harness({ failDeployment: true });
-  await assert.rejects(h.run(), /Google API request failed \(403\)/);
+  await assert.rejects(h.run(), /Update live deployment failed \(HTTP 403\)/);
+});
+
+test('temporary read failures retry with increasing delays and then succeed', async () => {
+  const pauses = [];
+  let attempts = 0;
+  const result = await requestGoogleJson('https://script.googleapis.com/test', {}, {
+    operation: 'Read project files',
+    fetchImpl: async () => ++attempts < 3 ? { ok: false, status: 503 } : { ok: true, json: async () => ({ ready: true }) },
+    wait: async (ms) => pauses.push(ms), random: () => 0, log: () => {},
+  });
+  assert.deepEqual(result, { ready: true });
+  assert.deepEqual(pauses, [1000, 2000]);
+  assert.equal(attempts, 3);
+});
+
+test('persistent server failures stop after five attempts without revealing raw responses', async () => {
+  const logs = [];
+  let attempts = 0;
+  await assert.rejects(requestGoogleJson('https://script.googleapis.com/test', {}, {
+    operation: 'Read project files',
+    fetchImpl: async () => { attempts++; return { ok: false, status: 503, json: async () => ({ error: { status: 'UNAVAILABLE', message: 'private-detail-fake-token' } }) }; },
+    wait: async () => {}, random: () => 0, log: (value) => logs.push(value),
+  }), (error) => {
+    assert.match(error.message, /Read project files failed \(HTTP 503 UNAVAILABLE\) after 5/);
+    assert.equal(error.message.includes('private-detail-fake-token'), false);
+    return true;
+  });
+  assert.equal(attempts, 5);
+  assert.equal(logs.join('').includes('private-detail-fake-token'), false);
+});
+
+test('permission errors are not retried', async () => {
+  let attempts = 0;
+  await assert.rejects(requestGoogleJson('https://script.googleapis.com/test', {}, {
+    fetchImpl: async () => { attempts++; return { ok: false, status: 403, json: async () => ({ error: { details: [{ reason: 'SERVICE_DISABLED' }] } }) }; },
+    wait: async () => assert.fail('A permissions failure must not retry'),
+  }), /Enable the named API/);
+  assert.equal(attempts, 1);
+});
+
+test('rate limiting waits at least thirty seconds before retrying', async () => {
+  const pauses = [];
+  let attempts = 0;
+  await requestGoogleJson('https://script.googleapis.com/test', {}, {
+    fetchImpl: async () => ++attempts === 1 ? { ok: false, status: 429 } : { ok: true, json: async () => ({}) },
+    wait: async (ms) => pauses.push(ms), random: () => 0, log: () => {},
+  });
+  assert.deepEqual(pauses, [30000]);
+});
+
+test('write requests are not replayed after an ambiguous server failure', async () => {
+  for (const method of ['POST', 'PUT']) {
+    let attempts = 0;
+    await assert.rejects(requestGoogleJson('https://script.googleapis.com/test', { method }, {
+      operation: 'Write backend version',
+      fetchImpl: async () => { attempts++; return { ok: false, status: 503, json: async () => ({}) }; },
+      wait: async () => assert.fail('A write must not be replayed'),
+    }), /after 1 attempt/);
+    assert.equal(attempts, 1);
+  }
+});
+
+test('network errors retry reads but not writes', async () => {
+  let attempts = 0;
+  await requestGoogleJson('https://script.googleapis.com/test', {}, {
+    fetchImpl: async () => { if (++attempts === 1) throw new Error('private transport detail'); return { ok: true, json: async () => ({}) }; },
+    wait: async () => {}, random: () => 0, log: () => {},
+  });
+  assert.equal(attempts, 2);
+  await assert.rejects(requestGoogleJson('https://script.googleapis.com/test', { method: 'POST' }, {
+    fetchImpl: async () => { throw new Error('private transport detail'); },
+  }), /network request failed after 1/);
+});
+
+test('connection check recovers from a temporary identity-service failure without any project writes', async () => {
+  const h = harness();
+  let failed = false;
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/userinfo') && !failed) { failed = true; return { ok: false, status: 503 }; }
+    return h.fetchImpl(url, options);
+  };
+  const result = await deploy({ config, endpointConfig, source, secret, mode: 'check', fetchImpl, wait: async () => {}, random: () => 0, log: () => {} });
+  assert.equal(result.mode, 'check');
+  assert.equal(h.calls.some((call) => call.method === 'PUT' || call.url.endsWith('/versions')), false);
 });
