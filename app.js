@@ -141,6 +141,42 @@ async function applyToRole(roleId) {
     loadDashboard();
   } catch (error) { showToast('Application not sent', error.message, true); }
 }
+
+function applicationStatusClass(status) {
+  return String(status || "Submitted").toLowerCase().replace(/[^a-z]+/g, "-");
+}
+function renderApplication(application, mode) {
+  const title = escapeHtml(application.role_title || "Role");
+  const person = mode === "club"
+    ? escapeHtml(application.candidate_name || "Candidate")
+    : escapeHtml(application.club_name || "Club");
+  const details = mode === "club"
+    ? escapeHtml(application.candidate_school || application.candidate_skills || "Candidate profile")
+    : escapeHtml(application.note || "No note added.");
+  const status = escapeHtml(application.status || "Submitted");
+  const actions = mode === "club"
+    ? '<div class="application-actions"><button class="text-button" type="button" data-app-status="Shortlisted" data-application-id="' + escapeHtml(application.application_id) + '">Shortlist</button><button class="text-button" type="button" data-app-status="Accepted" data-application-id="' + escapeHtml(application.application_id) + '">Accept</button><button class="text-button danger" type="button" data-app-status="Rejected" data-application-id="' + escapeHtml(application.application_id) + '">Reject</button>' + (application.status === "Accepted" ? '<button class="text-button" type="button" data-view-messages="' + escapeHtml(application.application_id) + '">Messages</button>' : '') + '</div>'
+    : (application.status === "Accepted" ? '<button class="text-button" type="button" data-view-messages="' + escapeHtml(application.application_id) + '">Open messages</button>' : application.status === "Submitted" || application.status === "Shortlisted" ? '<button class="text-button danger" type="button" data-app-status="Withdrawn" data-application-id="' + escapeHtml(application.application_id) + '">Withdraw</button>' : '');
+  return '<article class="application-card" data-application-card="' + escapeHtml(application.application_id) + '"><div class="application-card-top"><div><h4>' + title + '</h4><div class="feed-meta">' + person + '</div></div><span class="application-status status-' + applicationStatusClass(application.status) + '">' + status + '</span></div><p>' + details + '</p><div class="application-meta">Updated ' + escapeHtml(application.updated_at || application.applied_at || "") + '</div>' + actions + '<div class="application-messages" data-messages-for="' + escapeHtml(application.application_id) + '" hidden></div></article>';
+}
+async function loadMessagesIntoCard(card, applicationId) {
+  const panel = card.querySelector('[data-messages-for]');
+  if (!panel) return;
+  panel.hidden = false;
+  panel.innerHTML = '<p class="empty-state">Loading messages…</p>';
+  try {
+    const result = await call("messages_list", { token: state.token, application_id: applicationId });
+    const messages = result.messages || [];
+    panel.innerHTML = '<div class="message-thread">' + (messages.length ? messages.map((item) => '<div class="message-bubble ' + (item.sender_email === state.email ? 'mine' : '') + '"><p>' + escapeHtml(item.body) + '</p><small>' + escapeHtml(item.sent_at) + '</small></div>').join("") : '<p class="empty-state">No messages yet. Start the conversation.</p>') + '</div><form class="message-form" data-message-form><textarea name="body" rows="3" placeholder="Write a message…" required></textarea><button class="button button-small button-primary" type="submit">Send message</button></form>';
+  } catch (error) { panel.innerHTML = '<p class="empty-state">' + escapeHtml(error.message) + '</p>'; }
+}
+async function updateApplicationStatus(applicationId, status) {
+  try {
+    await call("application_status_update", { token: state.token, application_id: applicationId, status });
+    showToast("Application updated", "Status changed to " + status + ".");
+    loadDashboard();
+  } catch (error) { showToast("Update failed", error.message, true); }
+}
 async function loadDashboard() {
   const feed = $('[data-dashboard-feed]');
   if (!feed || !state.token) return;
@@ -149,7 +185,11 @@ async function loadDashboard() {
     $('[data-dashboard-heading]').textContent = result.mode === 'club' ? 'Your club workspace.' : 'Your candidate workspace.';
     const applications = result.applications || [];
     const roles = result.roles || [];
-    feed.innerHTML = '<div class="dashboard-stat"><strong>' + (result.mode === 'club' ? roles.length : applications.length) + '</strong><span>' + (result.mode === 'club' ? 'open roles' : 'applications') + '</span></div><div class="dashboard-panel"><h3>' + (result.mode === 'club' ? 'Recent roles' : 'Application status') + '</h3>' + (result.mode === 'club' ? (roles.length ? roles.slice(0, 5).map((role) => '<p><strong>' + escapeHtml(role.title) + '</strong><br><span class="feed-meta">' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.status) + '</span></p>').join('') : '<p class="empty-state">Publish your first role above.</p>') : (applications.length ? applications.slice(0, 5).map((application) => '<p><strong>' + escapeHtml(application.role_title) + '</strong><br><span class="feed-meta">' + escapeHtml(application.club_name) + ' · ' + escapeHtml(application.status) + '</span></p>').join('') : '<p class="empty-state">You have not applied to a role yet.</p>')) + '</div><div class="dashboard-panel"><h3>' + (result.mode === 'club' ? 'Applicants' : 'Profile signal') + '</h3>' + (result.mode === 'club' ? '<p class="dashboard-number">' + (result.applicant_count || 0) + '</p><span class="feed-meta">applications received</span>' : '<p>' + escapeHtml(result.profile.skills || 'Add skills to improve your matches.') + '</p>') + '</div>';
+    const count = result.mode === 'club' ? applications.length : applications.length;
+    const applicationPanel = applications.length
+      ? applications.map((application) => renderApplication(application, result.mode)).join('')
+      : '<p class="empty-state">' + (result.mode === 'club' ? 'No applications yet.' : 'You have not applied to a role yet.') + '</p>';
+    feed.innerHTML = '<div class="dashboard-stat"><strong>' + count + '</strong><span>' + (result.mode === 'club' ? 'applications received' : 'applications sent') + '</span></div><div class="dashboard-panel"><h3>' + (result.mode === 'club' ? 'Your roles' : 'Application tracker') + '</h3>' + (result.mode === 'club' ? (roles.length ? roles.slice(0, 5).map((role) => '<p><strong>' + escapeHtml(role.title) + '</strong><br><span class="feed-meta">' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.status) + '</span></p>').join('') : '<p class="empty-state">Publish your first role above.</p>') : '<p>Every application and status update will appear below.</p>') + '</div><div class="dashboard-panel applications-panel"><h3>' + (result.mode === 'club' ? 'Review applicants' : 'Your applications') + '</h3><div class="application-list">' + applicationPanel + '</div></div>';
   } catch (error) { feed.innerHTML = '<p class="empty-state">Dashboard is temporarily unavailable. Try refresh.</p>'; }
 }
 function escapeHtml(value) { return String(value || '').replace(/[&<>"]/g, (character) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[character])); }
@@ -212,6 +252,28 @@ $('[data-role-feed]')?.addEventListener('click', (event) => {
   const apply = event.target.closest('[data-apply-role]');
   if (details) showRoleDetails(details.dataset.roleDetails);
   if (apply) applyToRole(apply.dataset.applyRole);
+});
+
+$('[data-dashboard-feed]')?.addEventListener('click', (event) => {
+  const statusButton = event.target.closest('[data-app-status]');
+  const messagesButton = event.target.closest('[data-view-messages]');
+  if (statusButton) updateApplicationStatus(statusButton.dataset.applicationId, statusButton.dataset.appStatus);
+  if (messagesButton) {
+    const card = event.target.closest('[data-application-card]');
+    loadMessagesIntoCard(card, messagesButton.dataset.viewMessages);
+  }
+});
+$('[data-dashboard-feed]')?.addEventListener('submit', (event) => {
+  const form = event.target.closest('[data-message-form]');
+  if (!form) return;
+  event.preventDefault();
+  const card = form.closest('[data-application-card]');
+  const applicationId = card?.dataset.applicationCard;
+  const body = form.elements.body.value.trim();
+  if (!applicationId || !body) return;
+  call('message_send', { token: state.token, application_id: applicationId, body })
+    .then(() => { form.reset(); loadMessagesIntoCard(card, applicationId); })
+    .catch((error) => showToast('Message not sent', error.message, true));
 });
 loadSession();
 loadRoles();

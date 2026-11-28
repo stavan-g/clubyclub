@@ -158,6 +158,9 @@ function handleAppPost(event, action) {
     if (action === "role_create") return appRoleCreate(params);
     if (action === "application_create") return appApplicationCreate(params);
     if (action === "applications_list") return appApplicationsList(params);
+    if (action === "application_status_update") return appApplicationStatusUpdate(params);
+    if (action === "messages_list") return appMessagesList(params);
+    if (action === "message_send") return appMessageSend(params);
     if (action === "dashboard_data") return appDashboardData(params);
     return jsonResponse({ ok: false, error: "unknown_action" });
   } catch (error) {
@@ -464,7 +467,7 @@ function appApplicationCreate(params) {
   const role = appRoleRecords(roleSheet).find((item) => item.role_id === roleId);
   if (!role || role.status !== "Open") return jsonResponse({ ok: false, error: "Applications are closed for this role." });
   if (role.deadline && role.deadline < Utilities.formatDate(new Date(), SUMMARY_TIME_ZONE, "yyyy-MM-dd")) return jsonResponse({ ok: false, error: "The application deadline has passed." });
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email"]);
+  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
   const appColumnsMap = appColumns(applications);
   if (applications.getLastRow() >= 2) {
     const existing = applications.getRange(2, 1, applications.getLastRow() - 1, applications.getLastColumn()).getValues();
@@ -489,13 +492,95 @@ function appApplicationsList(params) {
   const found = appAuthorizedRow(String(params.token || ""));
   if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before viewing applications." });
   const profile = appPublicProfile(found.sheet, found.row);
-  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email"]);
+  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
   const columns = appColumns(applications);
   const rows = applications.getLastRow() < 2 ? [] : applications.getRange(2, 1, applications.getLastRow() - 1, applications.getLastColumn()).getValues();
-  const output = rows.map((row) => ({ applied_at: String(row[columns["Applied at"] - 1] || ""), role_id: String(row[columns["Role ID"] - 1] || ""), candidate_email: String(row[columns["Candidate email"] - 1] || ""), candidate_name: String(row[columns["Candidate name"] - 1] || ""), candidate_school: String(row[columns["Candidate school"] - 1] || ""), note: String(row[columns.Note - 1] || ""), status: String(row[columns.Status - 1] || ""), club_email: String(row[columns["Club email"] - 1] || "") })).filter((item) => profile.user_type === "club" ? item.club_email === profile.email : item.candidate_email === profile.email);
+  const output = rows.map((row) => ({ application_id: String(row[columns["Application ID"] - 1] || ""), applied_at: String(row[columns["Applied at"] - 1] || ""), updated_at: String(row[columns["Updated at"] - 1] || ""), role_id: String(row[columns["Role ID"] - 1] || ""), candidate_email: String(row[columns["Candidate email"] - 1] || ""), candidate_name: String(row[columns["Candidate name"] - 1] || ""), candidate_school: String(row[columns["Candidate school"] - 1] || ""), candidate_skills: String(row[columns["Candidate skills"] - 1] || ""), note: String(row[columns.Note - 1] || ""), status: String(row[columns.Status - 1] || "Submitted"), club_email: String(row[columns["Club email"] - 1] || "") })).filter((item) => profile.user_type === "club" ? item.club_email === profile.email : item.candidate_email === profile.email);
   const roles = appRoleRecords(appSheet("Roles", ["Created at", "Owner email", "Club name", "Role title", "Category", "Description", "Commitment", "Location", "Status", "Skills", "Deadline", "Role ID"]));
   output.forEach((item) => { const role = roles.find((candidateRole) => candidateRole.role_id === item.role_id); item.role_title = role ? role.title : "Role"; item.club_name = role ? role.club_name : "Club"; });
   return jsonResponse({ ok: true, applications: output.slice(-50).reverse() });
+}
+
+
+function appApplicationStatusUpdate(params) {
+  const found = appAuthorizedRow(String(params.token || ""));
+  if (!found.row) return jsonResponse({ ok: false, error: "Verify your email before updating applications." });
+  const profile = appPublicProfile(found.sheet, found.row);
+  const applicationId = String(params.application_id || "").trim();
+  const nextStatus = String(params.status || "").trim();
+  const allowedStatuses = ["Submitted", "Shortlisted", "Accepted", "Rejected", "Withdrawn"];
+  if (!allowedStatuses.includes(nextStatus)) return jsonResponse({ ok: false, error: "That application status is not supported." });
+
+  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
+  const columns = appColumns(applications);
+  const row = appFindRow(applications, "Application ID", applicationId);
+  if (!row) return jsonResponse({ ok: false, error: "Application not found." });
+  const clubEmail = String(applications.getRange(row, columns["Club email"]).getValue() || "").trim().toLowerCase();
+  const candidateEmail = String(applications.getRange(row, columns["Candidate email"]).getValue() || "").trim().toLowerCase();
+  const isClub = profile.user_type === "club" && clubEmail === profile.email;
+  const isCandidate = profile.user_type === "candidate" && candidateEmail === profile.email;
+  if (!isClub && !isCandidate) return jsonResponse({ ok: false, error: "You do not have access to this application." });
+  if (isCandidate && nextStatus !== "Withdrawn") return jsonResponse({ ok: false, error: "Candidates can only withdraw their own application." });
+  const currentStatus = String(applications.getRange(row, columns.Status).getValue() || "Submitted");
+  if (isCandidate && currentStatus !== "Submitted" && currentStatus !== "Shortlisted") return jsonResponse({ ok: false, error: "This application can no longer be withdrawn." });
+  applications.getRange(row, columns.Status).setValue(nextStatus);
+  applications.getRange(row, columns["Updated at"]).setValue(new Date());
+  return jsonResponse({ ok: true, status: nextStatus });
+}
+
+function appMessageContext(params) {
+  const found = appAuthorizedRow(String(params.token || ""));
+  if (!found.row) return null;
+  const profile = appPublicProfile(found.sheet, found.row);
+  const applicationId = String(params.application_id || "").trim();
+  const applications = appSheet("Applications", ["Applied at", "Application ID", "Role ID", "Candidate email", "Candidate name", "Candidate school", "Candidate skills", "Note", "Status", "Club email", "Updated at"]);
+  const columns = appColumns(applications);
+  const row = appFindRow(applications, "Application ID", applicationId);
+  if (!row) return null;
+  const clubEmail = String(applications.getRange(row, columns["Club email"]).getValue() || "").trim().toLowerCase();
+  const candidateEmail = String(applications.getRange(row, columns["Candidate email"]).getValue() || "").trim().toLowerCase();
+  const status = String(applications.getRange(row, columns.Status).getValue() || "Submitted");
+  const allowed = (profile.email === clubEmail || profile.email === candidateEmail) && status === "Accepted";
+  if (!allowed) return null;
+  return { profile, applications, columns, row, clubEmail, candidateEmail };
+}
+
+function appMessagesList(params) {
+  const context = appMessageContext(params);
+  if (!context) return jsonResponse({ ok: false, error: "Messaging is available after an application is accepted." });
+  const messages = appSheet("Messages", ["Message ID", "Sent at", "Application ID", "Sender email", "Recipient email", "Body", "Read"]);
+  const columns = appColumns(messages);
+  const rows = messages.getLastRow() < 2 ? [] : messages.getRange(2, 1, messages.getLastRow() - 1, messages.getLastColumn()).getValues();
+  const output = rows.map((row) => ({
+    application_id: String(row[columns["Application ID"] - 1] || ""),
+    message_id: String(row[columns["Message ID"] - 1] || ""),
+    sent_at: String(row[columns["Sent at"] - 1] || ""),
+    sender_email: String(row[columns["Sender email"] - 1] || ""),
+    body: String(row[columns.Body - 1] || ""),
+  })).filter((item) => item.application_id === String(params.application_id || ""));
+  return jsonResponse({ ok: true, messages: output.slice(-100) });
+}
+
+
+function appMessageSend(params) {
+  const context = appMessageContext(params);
+  if (!context) return jsonResponse({ ok: false, error: "Messaging is available after an application is accepted." });
+  const body = String(params.body || "").trim().slice(0, 2000);
+  if (!body) return jsonResponse({ ok: false, error: "Write a message before sending." });
+  const messages = appSheet("Messages", ["Message ID", "Sent at", "Application ID", "Sender email", "Recipient email", "Body", "Read"]);
+  const columns = appColumns(messages);
+  const sender = context.profile.email;
+  const recipient = sender === context.clubEmail ? context.candidateEmail : context.clubEmail;
+  const values = Array(messages.getLastColumn()).fill("");
+  values[columns["Message ID"] - 1] = Utilities.getUuid();
+  values[columns["Sent at"] - 1] = new Date();
+  values[columns["Application ID"] - 1] = String(params.application_id || "").trim();
+  values[columns["Sender email"] - 1] = sender;
+  values[columns["Recipient email"] - 1] = recipient;
+  values[columns.Body - 1] = body;
+  values[columns.Read - 1] = "No";
+  messages.getRange(messages.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+  return jsonResponse({ ok: true, message: "Message sent." });
 }
 
 function appDashboardData(params) {

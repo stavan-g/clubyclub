@@ -52,3 +52,25 @@
 .dashboard-panel h3 { margin:0 0 15px; font-size:16px; }
 .dashboard-panel p { margin:0 0 12px; }
 @media (max-width:650px) { .role-tools, .dashboard-grid { grid-template-columns:1fr; } }
+
+.application-list { display:grid; gap:12px; }
+.application-card { padding:16px; background:#fff; border:1px solid #e4e7ed; border-radius:14px; }
+.application-card-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.application-card h4 { margin:0 0 5px; font-size:16px; }
+.application-card p { margin:10px 0 0; color:#687187; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+.application-meta { margin-top:10px; color:#8a92a2; font-size:11px; }
+.application-status { display:inline-flex; padding:6px 9px; border-radius:999px; font-size:11px; font-weight:800; white-space:nowrap; background:#eef2ff; color:#536078; }
+.status-shortlisted { background:#fff0c2; color:#795900; }
+.status-accepted { background:var(--lime); color:#132449; }
+.status-rejected, .status-withdrawn { background:#ffe3dc; color:#9c3b2d; }
+.application-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:13px; }
+.text-button.danger { color:#b64232; }
+.application-messages { margin-top:15px; padding-top:15px; border-top:1px solid #e5e8ee; }
+.message-thread { display:grid; gap:8px; margin-bottom:12px; }
+.message-bubble { max-width:85%; padding:10px 12px; background:#f0f2f6; border-radius:12px 12px 12px 3px; }
+.message-bubble.mine { margin-left:auto; background:#e7f0ff; border-radius:12px 12px 3px 12px; }
+.message-bubble p { margin:0; }
+.message-bubble small { display:block; margin-top:6px; color:#8a92a2; font-size:10px; }
+.message-form { display:grid; grid-template-columns:1fr auto; gap:10px; align-items:end; }
+.message-form textarea { width:100%; box-sizing:border-box; padding:11px; border:1px solid #dfe2e8; border-radius:10px; font:inherit; resize:vertical; }
+@media (max-width:650px) { .message-form { grid-template-columns:1fr; } }
