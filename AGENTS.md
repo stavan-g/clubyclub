@@ -10,4 +10,5 @@ Preserve these rules for future changes:
 - Keep privacy and terms pages linked in every footer and near signup forms. Update disclosures when collection, storage, or visibility changes.
 - Keep the favicon on every page. Preserve relative internal links so both GitHub Pages and custom domains work.
 - Do not invent a domain or claim one is connected. Verify ownership details, DNS, GitHub Pages configuration, and HTTPS before changing canonical URLs.
+- Use brief hover and press feedback and smooth homepage section scrolling. Honor prefers-reduced-motion and keep disabled controls still.
 - Check navigation, mobile layouts, keyboard focus, empty/error states, and existing application flows before publishing UI changes.
