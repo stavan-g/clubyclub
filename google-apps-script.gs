@@ -475,6 +475,7 @@ function appApplicationCreate(params) {
   }
   const values = Array(applications.getLastColumn()).fill("");
   values[appColumnsMap["Applied at"] - 1] = new Date();
+  values[appColumnsMap["Updated at"] - 1] = new Date();
   values[appColumnsMap["Application ID"] - 1] = Utilities.getUuid();
   values[appColumnsMap["Role ID"] - 1] = roleId;
   values[appColumnsMap["Candidate email"] - 1] = candidate.email;
