@@ -1,0 +1,47 @@
+/* Shared appearance layer, loaded after page styles. */
+:root { color-scheme:light; }
+.theme-control { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); margin-left:auto; flex-shrink:0; }
+.theme-control select { min-height:44px; padding:8px; border:1px solid var(--line); border-radius:3px; background:var(--paper); color:var(--ink); font-size:12px; }
+@media(max-width:1100px) { .site-header { flex-wrap:wrap; gap:16px; padding-block:16px; } }
+@media(max-width:520px) {
+  .theme-control { flex-basis:100%; justify-content:flex-end; }
+  .theme-control select { min-width:110px; }
+}
+:root[data-theme="dark"] {
+  color-scheme:dark;
+  --paper:#121a25; --cream:#121a25; --ink:#e4e9ef; --muted:#b1bdcd;
+  --navy:#c5d6ec; --line:#445265; --white:#1b2635; --lime:#2e4033; --blue:#a8c7e8;
+  --surface:#1b2635; --soft:#223043; --green-surface:#26382d; --green-text:#c4d8b2;
+}
+[data-theme="dark"] body { background:var(--paper); }
+[data-theme="dark"] :focus-visible { outline-color:#a8c7e8; }
+[data-theme="dark"] :is(.start-panel,.steps-grid li,.signup-form,.toast,.app-card,.feed-role,.role-dialog,.confirm-dialog,.category-list a>span) { background:var(--surface); border-color:var(--line); }
+[data-theme="dark"] :is(input,select,textarea) { color:var(--ink); background:var(--surface); border-color:#708197; }
+[data-theme="dark"] :is(input,textarea)::placeholder { color:#a3b0bf; opacity:1; }
+[data-theme="dark"] :is(.menu-toggle,.form-grid label,.message-form label,[data-application-form] label) { color:var(--ink); }
+[data-theme="dark"] :is(.button-dark,.button-primary,.persona-toggle button.active,.skip-link) { background:#c5d6ec; color:#132449; border-color:#c5d6ec; }
+[data-theme="dark"] .button:hover { background:#a8c7e8; color:#132449; border-color:#a8c7e8; }
+[data-theme="dark"] .button-outline { color:var(--navy); background:transparent; }
+[data-theme="dark"] .button-outline:hover { color:#132449; background:#a8c7e8; }
+[data-theme="dark"] :is(.section-kicker,.step-number,.role-category,.detail-facts dt,.dashboard-stat span,.text-button:hover) { color:var(--green-text); }
+[data-theme="dark"] :is(.panel-label,.step-number,.about-section,.notice,.dashboard-stat,.detail-facts,.empty-mark) { color:var(--green-text); background:var(--green-surface); border-color:#52664e; }
+[data-theme="dark"] :is(.start-option:hover,.category-list a:hover,.workspace-nav a:hover,.feed-role:hover) { background:#2b3a32; }
+[data-theme="dark"] .category-list a:nth-child(even) { background:#1d2a25; }
+[data-theme="dark"] .category-list a:nth-child(even):hover { background:#2b3a32; }
+[data-theme="dark"] :is(.start-option .option-link,.steps-grid li,.about-grid>div:last-child,.role-card-bottom,.application-card) { border-color:var(--line); }
+[data-theme="dark"] .start-panel { box-shadow:8px 8px 0 #29372b; }
+[data-theme="dark"] .app-hero { background:#1d2e49; color:#edf2f8; }
+[data-theme="dark"] :is(.workspace-nav a,.account-summary,.empty-state,.match-card) { background:var(--surface); border-color:var(--line); }
+[data-theme="dark"] .workspace-nav a[aria-current] { background:var(--green-surface); border-color:#779265; color:var(--green-text); }
+[data-theme="dark"] :is(.status-pill,.application-status) { background:var(--soft); color:var(--muted); border-color:var(--line); }
+[data-theme="dark"] :is(.status-pill.success,.status-accepted,.match-score,.role-tags span,.match-tags span) { background:var(--green-surface); color:var(--green-text); border-color:#52664e; }
+[data-theme="dark"] .status-shortlisted { background:#3c341e; color:#ead99b; border-color:#827040; }
+[data-theme="dark"] :is(.status-rejected,.status-withdrawn) { background:#442c2a; color:#efb4a8; border-color:#97665e; }
+[data-theme="dark"] :is(.form-message.error,.text-button.danger) { color:#ffb4a6; }
+[data-theme="dark"] :is(.feed-role .club-name,.role-facts,.role-card-bottom small,.feed-meta,.application-card .application-meta,.message-bubble small,.message-bubble time) { color:var(--muted); }
+[data-theme="dark"] .message-bubble { background:#29382f; }
+[data-theme="dark"] .message-bubble.mine { background:#29394f; }
+[data-theme="dark"] .search-field { border-color:#708197; background:var(--surface); }
+[data-theme="dark"] .search-field:focus-within { outline-color:#a8c7e8; }
+[data-theme="dark"] .search-field svg { color:var(--muted); }
+[data-theme="dark"] :is(.role-dialog,.confirm-dialog)::backdrop { background:#070c14c9; }

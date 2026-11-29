@@ -1,0 +1,29 @@
+name: Frontend regression tests
+on:
+  push:
+    branches: [theme/light-dark]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        theme: [light, dark]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node --check theme.js && node --test scripts/*.test.mjs
+      - name: Browser flows and theme checks
+        env:
+          TEST_COLOR_SCHEME: ${{ matrix.theme }}
+        run: |
+          export CHROMIUM_EXECUTABLE="$(node -p "require('playwright').chromium.executablePath()")"
+          node scripts/browser-check.mjs

@@ -29,7 +29,7 @@ function check(condition, message) { assert.ok(condition, message); assertions++
 async function visible(locator, message) { await locator.waitFor({ state: 'visible' }); check(await locator.isVisible(), message); }
 async function waitText(locator, text) { await locator.filter({ hasText: text }).waitFor({ state: 'visible' }); }
 async function setup(backend, token = '') {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); contexts.push(context);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: process.env.TEST_COLOR_SCHEME || 'dark' }); contexts.push(context);
   if (token) await context.addInitScript((value) => localStorage.setItem('clubyclub_token', value), token);
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -68,12 +68,44 @@ try {
     for (const pathname of ['/index.html', '/app.html', '/privacy.html', '/terms.html']) {
       await publicPage.goto(base + pathname);
       if (pathname === '/app.html') await waitText(publicPage.locator('[data-role-count]'), '0 open roles');
-      check(await publicPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no horizontal overflow: ${pathname} at ${width}`);
+      for (const theme of ['light', 'dark']) {
+        await publicPage.getByLabel('Theme', { exact: true }).selectOption(theme);
+        check(await publicPage.evaluate((value) => document.documentElement.dataset.theme === value, theme), 'theme applied');
+        check(await publicPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no horizontal overflow: ${pathname} at ${width} in ${theme}`);
+        check(await publicPage.getByLabel('Theme', { exact: true }).isVisible(), 'theme control visible');
+      }
       check(await publicPage.locator('link[rel=icon]').count() > 0, 'favicon remains present');
       check(await publicPage.locator('footer a[href="privacy.html"]').count() === 1, 'privacy linked in footer');
       check(await publicPage.locator('footer a[href="terms.html"]').count() === 1, 'terms linked in footer');
     }
   }
+  await publicPage.getByLabel('Theme', { exact: true }).selectOption('light');
+  await publicPage.reload();
+  check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'explicit theme survives reload');
+  await publicPage.goto(base + '/app.html');
+  check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'theme persists between pages');
+  await publicPage.getByLabel('Theme', { exact: true }).selectOption('system');
+  await publicPage.emulateMedia({ colorScheme: 'light' });
+  await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'system follows light');
+  await publicPage.emulateMedia({ colorScheme: 'dark' });
+  await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  check(true, 'system responds to device changes');
+  const secondTab = await publicPage.context().newPage();
+  await secondTab.goto(base + '/privacy.html');
+  await secondTab.getByLabel('Theme', { exact: true }).selectOption('light');
+  await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  check(true, 'theme synchronizes across tabs');
+  await secondTab.close();
+  const { page: blockedPage } = await setup(createBackend());
+  await blockedPage.addInitScript(() => {
+    Storage.prototype.getItem = () => { throw new Error('Storage blocked'); };
+    Storage.prototype.setItem = () => { throw new Error('Storage blocked'); };
+  });
+  await blockedPage.goto(base + '/privacy.html');
+  await blockedPage.getByLabel('Theme', { exact: true }).selectOption('light');
+  check(await blockedPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'toggle works with blocked storage');
+  await blockedPage.close();
   await publicPage.setViewportSize({ width: 390, height: 844 }); await publicPage.goto(base + '/index.html');
   await publicPage.locator('[data-menu-toggle]').click();
   await visible(publicPage.locator('[data-mobile-menu]'), 'mobile menu opens');

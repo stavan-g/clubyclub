@@ -14,6 +14,8 @@ Then open `http://localhost:4173` in a browser.
 
 ## Files
 
+Theme preferences are provided by `theme.js` and `theme.css` on the homepage, workspace, privacy and terms pages. Choose Light, Dark or System in the header. Preferences stay in the browser and synchronize between tabs; no backend changes are required. See [the upgrade review](docs/upgrade-review.md) for the current feature inventory and next priorities.
+
 - `index.html` — semantic page structure and content
 - `styles.css` — shared responsive styles and homepage layout
 - `script.js` — mobile menu and interest-list submission
