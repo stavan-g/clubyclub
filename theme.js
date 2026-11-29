@@ -24,6 +24,7 @@
     label.className = 'theme-control';
     label.append('Theme');
     const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Theme');
     select.setAttribute('data-theme-select', '');
     for (const value of ['system', 'light', 'dark']) {
       const option = document.createElement('option');
