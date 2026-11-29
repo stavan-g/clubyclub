@@ -17,7 +17,7 @@ This is a source-code review, not an inspection of private production Sheet data
 
 ## Theme update
 
-theme.js and theme.css add Light, Dark and System preferences on all four HTML pages. The preference is applied in the head, stored locally, synchronized between tabs, and remains usable when browser storage is blocked. Dark surfaces include workspace cards, forms, dialogs, status labels and message threads. Privacy discloses the new local preference. Browser tests cover both themes and retain the existing application flows.
+theme.js and theme.css provide an icon-only sun/moon switch on all four HTML pages. Its circular thumb slides left for light and right for dark. Device appearance is the default until a user chooses. The preference is applied in the head, stored locally, synchronized between tabs, and remains usable when browser storage is blocked. Dark surfaces include workspace cards, forms, dialogs, status labels and message threads. Privacy discloses the local preference and the temporary navigation marker used by older browsers. Get started opens the email form directly, with a brief native cross-document fade and vertical slide. navigation.js provides a fallback for browsers without cross-document transitions. Both page and switch animations honor reduced motion. Browser tests cover both themes and retain the existing application flows.
 
 ## Next priorities
 

@@ -9,8 +9,8 @@
     const theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#121a25' : '#f7f6f2');
-    const control = document.querySelector('[data-theme-select]');
-    if (control) control.value = preference;
+    const control = document.querySelector('[data-theme-toggle]');
+    if (control) control.setAttribute('aria-checked', String(theme === 'dark'));
   }
   apply();
   system.addEventListener('change', () => { if (preference === 'system') apply(); });
@@ -20,25 +20,22 @@
   document.addEventListener('DOMContentLoaded', () => {
     const header = document.querySelector('.site-header');
     if (!header) return;
-    const label = document.createElement('label');
-    label.className = 'theme-control';
-    label.append('Theme');
-    const select = document.createElement('select');
-    select.setAttribute('aria-label', 'Theme');
-    select.setAttribute('data-theme-select', '');
-    for (const value of ['system', 'light', 'dark']) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = value[0].toUpperCase() + value.slice(1);
-      select.append(option);
-    }
-    select.value = preference;
-    select.addEventListener('change', () => {
-      preference = valid(select.value);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'theme-toggle';
+    button.setAttribute('role', 'switch');
+    button.setAttribute('aria-label', 'Dark mode');
+    button.setAttribute('data-theme-toggle', '');
+    button.innerHTML = `<span class="theme-track" aria-hidden="true"><span class="theme-thumb">
+      <svg class="theme-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+      <svg class="theme-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20.5 13.4A8.5 8.5 0 0 1 10.6 3.5a8.5 8.5 0 1 0 9.9 9.9Z"/></svg>
+    </span></span>`;
+    button.addEventListener('click', () => {
+      preference = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       try { localStorage.setItem(key, preference); } catch { /* Still works for this page. */ }
       apply();
     });
-    label.append(select);
-    header.insertBefore(label, header.querySelector('[data-mobile-menu]'));
+    header.insertBefore(button, header.querySelector('[data-menu-toggle], [data-mobile-menu]'));
+    apply();
   });
 })();

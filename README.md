@@ -14,7 +14,7 @@ Then open `http://localhost:4173` in a browser.
 
 ## Files
 
-Theme preferences are provided by `theme.js` and `theme.css` on the homepage, workspace, privacy and terms pages. Choose Light, Dark or System in the header. Preferences stay in the browser and synchronize between tabs; no backend changes are required. See [the upgrade review](docs/upgrade-review.md) for the current feature inventory and next priorities.
+Theme preferences are provided by `theme.js` and `theme.css` on the homepage, workspace, privacy and terms pages. Use the sun/moon switch in the header to choose light or dark. It follows your device appearance until you choose a theme. Preferences stay in the browser and synchronize between tabs; no backend changes are required. Shared page transitions use `styles.css` and `navigation.js`, respect reduced motion, and keep normal links and browser history. Get started opens the email form directly. See [the upgrade review](docs/upgrade-review.md) for the current feature inventory and next priorities.
 
 - `index.html` — semantic page structure and content
 - `styles.css` — shared responsive styles and homepage layout

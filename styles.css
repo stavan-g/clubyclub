@@ -176,3 +176,20 @@ body { background:#f7f6f2; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior:auto; }
 }
+
+/* A short, scroll-like movement connects separate pages after navigation. */
+html { background:var(--paper); }
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation:auto; }
+  ::view-transition-old(root) { animation:page-leave 180ms ease-in both; }
+  ::view-transition-new(root) { animation:page-enter 360ms cubic-bezier(.2,.7,.3,1) both; }
+  ::view-transition-group(root) { animation-duration:360ms; }
+  .page-entering body { animation:page-enter 280ms cubic-bezier(.2,.7,.3,1) both; }
+}
+@keyframes page-leave {
+  to { opacity:0; transform:translateY(-12px); }
+}
+@keyframes page-enter {
+  from { opacity:0; transform:translateY(12px); }
+  to { opacity:1; transform:translateY(0); }
+}

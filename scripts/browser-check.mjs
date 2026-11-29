@@ -48,6 +48,11 @@ async function setup(backend, token = '') {
   page.on('dialog', (dialog) => { errors.push('Unexpected browser dialog: ' + dialog.type()); dialog.dismiss(); });
   return { context, page };
 }
+async function setTheme(page, theme) {
+  if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) {
+    await page.getByRole('switch', { name: 'Dark mode', exact: true }).click();
+  }
+}
 async function signIn(page, b, email, type = 'candidate') {
   await page.goto(base + '/app.html#account');
   await page.locator('[data-start-form] [name=email]').fill(email);
@@ -69,31 +74,40 @@ try {
       await publicPage.goto(base + pathname);
       if (pathname === '/app.html') await waitText(publicPage.locator('[data-role-count]'), '0 open roles');
       for (const theme of ['light', 'dark']) {
-        await publicPage.getByLabel('Theme', { exact: true }).selectOption(theme);
+        await setTheme(publicPage, theme);
         check(await publicPage.evaluate((value) => document.documentElement.dataset.theme === value, theme), 'theme applied');
         check(await publicPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no horizontal overflow: ${pathname} at ${width} in ${theme}`);
-        check(await publicPage.getByLabel('Theme', { exact: true }).isVisible(), 'theme control visible');
+        check(await publicPage.getByRole('switch', { name: 'Dark mode', exact: true }).isVisible(), 'theme control visible');
       }
       check(await publicPage.locator('link[rel=icon]').count() > 0, 'favicon remains present');
       check(await publicPage.locator('footer a[href="privacy.html"]').count() === 1, 'privacy linked in footer');
       check(await publicPage.locator('footer a[href="terms.html"]').count() === 1, 'terms linked in footer');
     }
   }
-  await publicPage.getByLabel('Theme', { exact: true }).selectOption('light');
+  await setTheme(publicPage, 'light');
   await publicPage.reload();
   check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'explicit theme survives reload');
   await publicPage.goto(base + '/app.html');
   check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'theme persists between pages');
-  await publicPage.getByLabel('Theme', { exact: true }).selectOption('system');
+  await publicPage.evaluate(() => localStorage.removeItem('clubyclub_theme'));
+  await publicPage.reload();
   await publicPage.emulateMedia({ colorScheme: 'light' });
   await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   check(await publicPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'system follows light');
   await publicPage.emulateMedia({ colorScheme: 'dark' });
   await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   check(true, 'system responds to device changes');
+  const themeSwitch = publicPage.getByRole('switch', { name: 'Dark mode', exact: true });
+  await themeSwitch.focus();
+  await publicPage.keyboard.press('Space');
+  check(await themeSwitch.getAttribute('aria-checked') === 'false', 'Space switches dark mode off');
+  check((await themeSwitch.textContent()).trim() === '', 'switch has no visible text labels');
+  await publicPage.keyboard.press('Enter');
+  check(await themeSwitch.getAttribute('aria-checked') === 'true', 'Enter switches dark mode on');
+  check(await themeSwitch.evaluate((element) => element === document.activeElement), 'switch retains keyboard focus');
   const secondTab = await publicPage.context().newPage();
   await secondTab.goto(base + '/privacy.html');
-  await secondTab.getByLabel('Theme', { exact: true }).selectOption('light');
+  await setTheme(secondTab, 'light');
   await publicPage.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   check(true, 'theme synchronizes across tabs');
   await secondTab.close();
@@ -103,7 +117,7 @@ try {
     Storage.prototype.setItem = () => { throw new Error('Storage blocked'); };
   });
   await blockedPage.goto(base + '/privacy.html');
-  await blockedPage.getByLabel('Theme', { exact: true }).selectOption('light');
+  await setTheme(blockedPage, 'light');
   check(await blockedPage.evaluate(() => document.documentElement.dataset.theme) === 'light', 'toggle works with blocked storage');
   await blockedPage.close();
   await publicPage.setViewportSize({ width: 390, height: 844 }); await publicPage.goto(base + '/index.html');
@@ -114,6 +128,56 @@ try {
   await publicPage.setViewportSize({ width: 1440, height: 1100 }); await publicPage.goto(base + '/index.html');
   await publicPage.screenshot({ path: '/tmp/clubyclub-home-desktop.png', fullPage: true });
   console.log('Public pages: responsive layouts, footers, favicon, navigation, and empty states passed.');
+
+  // Cross-document navigation, reduced motion and the older-browser fallback.
+  const navigationUI = await setup(createBackend()); const navigationPage = navigationUI.page;
+  await navigationPage.addInitScript(() => {
+    window.addEventListener('pagereveal', (event) => {
+      window.transitionObserved = Boolean(event.viewTransition);
+      event.viewTransition?.finished.then(() => { window.transitionFinished = true; });
+    });
+  });
+  await navigationPage.goto(base + '/index.html');
+  await navigationPage.getByRole('link', { name: 'Get started', exact: true }).click();
+  await navigationPage.waitForURL('**/app.html#account');
+  await visible(navigationPage.locator('[data-start-form]'), 'Get started opens the email form');
+  await navigationPage.waitForFunction(() => window.transitionFinished);
+  check(await navigationPage.evaluate(() => window.transitionObserved), 'native page transition runs after Get started');
+  await navigationPage.goBack();
+  await navigationPage.waitForURL('**/index.html');
+  await navigationPage.waitForFunction(() => window.transitionFinished);
+  check(await navigationPage.locator('body').evaluate((element) => getComputedStyle(element).opacity === '1'), 'Back restores a visible homepage');
+  await navigationPage.emulateMedia({ reducedMotion: 'reduce' });
+  await navigationPage.getByRole('link', { name: 'Get started', exact: true }).click();
+  await navigationPage.waitForURL('**/app.html#account');
+  await visible(navigationPage.locator('[data-start-form]'), 'reduced-motion navigation reaches the email form');
+  check(!await navigationPage.evaluate(() => window.transitionObserved), 'reduced motion disables the page transition');
+  check(await navigationPage.locator('.theme-thumb').evaluate((element) => getComputedStyle(element).transitionDuration === '0s'), 'reduced motion disables switch animation');
+
+  const fallbackUI = await setup(createBackend()); const fallbackPage = fallbackUI.page;
+  await fallbackPage.addInitScript(() => {
+    Object.defineProperty(window, 'PageSwapEvent', { value: undefined });
+    window.addEventListener('pagereveal', (event) => {
+      event.viewTransition?.ready.catch(() => {});
+      event.viewTransition?.skipTransition();
+    });
+    document.addEventListener('animationstart', (event) => { if (event.animationName === 'page-enter') window.fallbackEntered = true; });
+  });
+  await fallbackPage.goto(base + '/index.html');
+  await fallbackPage.getByRole('link', { name: 'Get started', exact: true }).click();
+  await fallbackPage.waitForURL('**/app.html#account');
+  await visible(fallbackPage.locator('[data-start-form]'), 'fallback navigation reaches the email form');
+  await fallbackPage.waitForFunction(() => window.fallbackEntered && !document.documentElement.classList.contains('page-entering'));
+  check(await fallbackPage.evaluate(() => sessionStorage.getItem('clubyclub_page_transition')) === null, 'fallback consumes its navigation marker');
+  await fallbackPage.goBack();
+  await fallbackPage.waitForURL('**/index.html');
+  check(await fallbackPage.locator('body').evaluate((element) => getComputedStyle(element).opacity === '1'), 'fallback Back restores the page');
+  await fallbackPage.setViewportSize({ width: 375, height: 844 });
+  await fallbackPage.locator('[data-menu-toggle]').click();
+  await fallbackPage.locator('[data-mobile-menu]').getByRole('link', { name: 'Get started', exact: true }).click();
+  await fallbackPage.waitForURL('**/app.html#account');
+  await visible(fallbackPage.locator('[data-start-form]'), 'mobile Get started opens the email form');
+  console.log('Theme keyboard controls and native/fallback navigation, Back, mobile signup and reduced motion passed.');
 
   // Real account code and profile actions against the in-memory backend.
   const b = createBackend(); const clubToken = b.account('club@example.com', 'club');
