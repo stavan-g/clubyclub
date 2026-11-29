@@ -296,6 +296,10 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(`Browser checks passed: ${assertions} assertions. No uncaught errors or live external requests.`);
+} catch (error) {
+  // Expose the assertion in CI annotations without needing authenticated log downloads.
+  if (process.env.GITHUB_ACTIONS) console.error('::error::' + String(error.message).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A'));
+  throw error;
 } finally {
   await Promise.all(contexts.map((context) => context.close()));
   await browser.close(); await new Promise((resolve) => server.close(resolve));
