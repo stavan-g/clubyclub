@@ -1,0 +1,11 @@
+{
+  "scope": "All four pages plus shared text assets; gzip sizes estimated locally; no production render timing",
+  "before": {
+    "raw_bytes": 127417,
+    "gzip_bytes": 36789
+  },
+  "after": {
+    "raw_bytes": 158929,
+    "gzip_bytes": 44310
+  }
+}

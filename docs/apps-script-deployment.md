@@ -1,3 +1,13 @@
+## Current v3 publication sequence
+
+`Validate and publish Clubyclub` replaces the independent frontend-test and backend workflows. Pull requests run backend/deployment/recovery tests plus complete browser tests in light and dark. Main runs those same tests, updates or verifies the existing Apps Script deployment, checks health (`workspace_version: 3`) and public roles, then publishes only static public assets through the Pages artifact workflow. `revision.txt` confirms the exact frontend commit. Missing authorization or failed checks stop publication.
+
+The first successful release switches Pages from branch publishing to workflow publishing through the Pages API. It changes no branch-protection/security rules. If GitHub denies that Pages setting update, the release fails at that step. The backend stays deployed and the previous frontend stays available; resolve the Pages source setting before publishing the new frontend. Existing v2 frontend clients remain compatible: `release` stays `workspace-v2.0` and the separate `workspace_version` advertises new capabilities. The new frontend requires version 3.
+
+Backend-only rollout must precede the new frontend. Preserve the existing `/exec` URL, script owner, manifest and secrets. New sheets/headers are additive and initialized on demand. No real test email is sent by health checks. See [backup/recovery and rollback](backup-recovery.md) and [schema details](workspace-v3.md).
+
+The historical setup instructions below describe how the existing Google authorization was established. Do not repeat setup when it is working. Manual workflow dispatch now runs the complete validated release; tooling-only or frontend-only main changes run a Google connection check instead of creating another backend version.
+
 ## Automatic Apps Script deployment
 
 The `Deploy Apps Script` GitHub Actions workflow connects this repository to the existing Clubyclub Apps Script project. The project ID is in `apps-script.deploy.json`; the deployment ID comes from the live `/exec` URL in `config.js`. The authorized account email is supplied separately as a repository secret.

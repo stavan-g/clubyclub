@@ -43,6 +43,7 @@ async function setup(backend, token = '') {
     if (url.origin === base) { await route.continue(); return; }
     errors.push('Unexpected external request: ' + url.origin); await route.abort();
   });
+  context.setDefaultTimeout(15000);
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('dialog', (dialog) => { errors.push('Unexpected browser dialog: ' + dialog.type()); dialog.dismiss(); });
@@ -66,6 +67,7 @@ async function signIn(page, b, email, type = 'candidate') {
   await visible(page.locator('[data-auth-nav]').first(), 'verified account tools are visible');
 }
 try {
+  if (!process.env.TEST_V3_ONLY) {
   // Public navigation, empty states, legal pages and responsive layouts.
   const publicBackend = createBackend(); const { page: publicPage } = await setup(publicBackend);
   for (const width of [320, 375, 600, 768, 1024, 1440]) {
@@ -357,6 +359,79 @@ try {
   await updateUI.page.locator('[data-retry-roles]').click();
   await waitText(updateUI.page.locator('[data-role-count]'), '1 open role');
   check(await updateUI.page.locator('.feed-role').count() === 1, 'retry recovers once the matching backend is ready');
+
+  }
+  // v3 controls exercise the same backend fixtures, never real accounts or email.
+  const v3 = createBackend(); const v3Club = v3.account('v3club@example.com','club');
+  const v3Student = v3.account('v3student@example.com'); const v3Operator = v3.account('clubyclub.ops@gmail.com');
+  const v3Role = v3.role('v3club@example.com', { 'Work arrangement':'remote', 'Hours per week':4 });
+  v3.post('application_create',{token:v3Student,role_id:v3Role});
+  const v3App = v3.post('applications_list',{token:v3Student}).applications[0].application_id;
+  v3.post('application_status_update',{token:v3Club,application_id:v3App,status:'Accepted'});
+  v3.post('message_send',{token:v3Club,application_id:v3App,body:'Welcome to the fixture conversation.'});
+  const v3UI = await setup(v3,v3Student), vp=v3UI.page;
+  await vp.goto(base+'/app.html#roles');
+  await visible(vp.locator('[data-role-feed] [data-save-role]'),'role card has authenticated save control');
+  await vp.locator('[data-role-feed] [data-save-role]').click();
+  await waitText(vp.locator('[data-role-feed] [data-save-role]'),'Unsave');
+  await vp.locator('[data-search-form] [name=work_arrangement]').selectOption('campus');
+  await waitText(vp.locator('[data-role-count]'),'0 open roles');
+  check(new URL(vp.url()).searchParams.get('work_arrangement')==='campus','filter is shareable');
+  await vp.reload();await waitText(vp.locator('[data-role-count]'),'0 open roles');
+  await vp.locator('[data-clear-search]').click();await waitText(vp.locator('[data-role-count]'),'1 open role');
+  await vp.locator('[data-view-link=saved]').click();await visible(vp.locator('.saved-card'),'saved section persists across reload');
+  console.log('v3: saves and filters passed');
+  await vp.locator('[data-view-link=notifications]').click();
+  await visible(vp.locator('[data-open-notification][data-notification-kind=message]'),'recipient sees message notification');
+  await vp.locator('[data-open-notification][data-notification-kind=message]').click();
+  await visible(vp.locator('.message-bubble'),'notification opens correct conversation');
+  await vp.waitForFunction(()=>document.querySelector('[data-unread-count]').textContent==='');
+  check(v3.post('notifications_list',{token:v3Student}).unread===0,'opening the conversation acknowledges its application and displayed message');
+  console.log('v3: notifications opened and acknowledged');
+  await vp.locator('[data-block-application]').click();await vp.locator('[data-confirm-button]').click();
+  await visible(vp.locator('[data-block-value=no]'),'block can be reversed');
+  check(v3.post('message_send',{token:v3Club,application_id:v3App,body:'Cannot send'}).ok===false,'block enforced on server');
+  await vp.locator('[data-block-application]').click();await vp.locator('[data-confirm-button]').click();
+  await visible(vp.locator('[data-message-form]'),'unblock restores composing');
+  await vp.locator('[data-report-message-id]').click();
+  await visible(vp.locator('[data-report-dialog][open]'),'message reporting dialog opens');
+  await vp.locator('[data-report-form] [name=reason]').selectOption('spam');
+  await vp.locator('[data-report-form] [name=details]').fill('<img src=x onerror=alert(1)>');
+  await vp.locator('[data-report-form] button[type=submit]').click();
+  await waitText(vp.locator('[data-toast-title]'),'Report received');
+  await vp.locator('[data-view-link=roles]').click();await vp.locator('[data-role-feed] [data-role-details]').click();
+  await vp.locator('[data-report-role]').click();await vp.locator('[data-report-form] button[type=submit]').click();
+  await vp.locator('[data-report-dialog]').waitFor({state:'hidden'});await vp.locator('[data-close-dialog]').click();
+  const operatorUI=await setup(v3,v3Operator),op=operatorUI.page;
+  await op.goto(base+'/app.html#moderation');await visible(op.locator('[data-moderation-form]').first(),'server-configured operator sees reports');
+  check(await op.locator('[data-moderation-feed] img').count()===0,'report details are escaped');
+  const mf=op.locator('.saved-card').filter({hasText:'role: misleading'}).locator('form');
+  await mf.locator('[name=decision]').selectOption('hide');await mf.locator('[name=note]').fill('Fixture listing review.');
+  await mf.locator('button[type=submit]').click();await op.locator('[data-confirm-button]').click();await waitText(op.locator('[data-toast-title]'),'Decision recorded');
+  check(v3.get('roles_list').total===0,'moderation removes public listing');
+  await vp.locator('[data-view-link=saved]').click();await waitText(vp.locator('[data-saved-feed]'),'Applications are disabled');
+  check(await vp.locator('[data-saved-feed] [data-role-details]').count()===0,'closed saved item cannot open private details');
+  await vp.locator('[data-view-link=account]').click();
+  const downloadPromise=vp.waitForEvent('download');await vp.locator('[data-export-account]').click();const download=await downloadPromise;
+  const exportData=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  check(exportData.profile.email==='v3student@example.com','export downloads own data');
+  check(!JSON.stringify(exportData).includes('v3club@example.com'),'export omits other participant email');
+  for(const width of [320,390,768,1440]){
+    await vp.setViewportSize({width,height:950});
+    for(const view of ['notifications','saved','account']){await vp.locator('[data-view-link='+view+']').click();check(await vp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'new '+view+' fits '+width);}
+    await op.setViewportSize({width,height:950});check(await op.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'moderation fits '+width);
+  }
+  await vp.setViewportSize({width:390,height:950});await vp.locator('[data-view-link=notifications]').click();
+  await vp.screenshot({path:'/tmp/clubyclub-v3-notifications.png',fullPage:true});
+  await vp.locator('[data-view-link=account]').click();await vp.locator('summary').click();
+  await vp.locator('[data-delete-start]').click();await visible(vp.locator('[data-delete-form]'),'deletion code form opens');
+  const dc=v3.emails.at(-1).body.match(/code is (\d{6})/)[1];
+  await vp.locator('[data-delete-form] [name=code]').fill(dc);await vp.locator('[data-delete-form] [name=confirm]').fill('DELETE');
+  await vp.locator('[data-delete-form] button').click();await vp.locator('[data-confirm-button]').click();
+  await waitText(vp.locator('[data-account-message]'),'Your account was deleted');
+  check(v3.post('session_profile',{token:v3Student}).ok===false,'deletion revokes token');
+  check(await vp.evaluate(()=>localStorage.getItem('clubyclub_token'))===null,'deletion clears local session');
+  console.log('v3 browser flows: saves, filters, notifications, read receipts, block/unblock, reports, moderation, export and deletion passed.');
 
   assert.deepEqual(errors, []);
   console.log(`Browser checks passed: ${assertions} assertions. No uncaught errors or live external requests.`);

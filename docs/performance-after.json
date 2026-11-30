@@ -1,0 +1,35 @@
+{
+  "fixture": "240 roles, 120 applications, 200 messages, 2 accounts; 20 warm requests; in-memory services",
+  "results": {
+    "roles": {
+      "reads": 4,
+      "writes": 0,
+      "cellsRead": 3928,
+      "median_ms": 1.73
+    },
+    "dashboard": {
+      "reads": 8,
+      "writes": 0,
+      "cellsRead": 7472,
+      "median_ms": 2.23
+    },
+    "conversation": {
+      "reads": 7,
+      "writes": 0,
+      "cellsRead": 3621,
+      "median_ms": 0.64
+    },
+    "notifications": {
+      "reads": 7,
+      "writes": 0,
+      "cellsRead": 3619,
+      "median_ms": 4.42
+    },
+    "profile_write": {
+      "reads": 3,
+      "writes": 2,
+      "cellsRead": 120,
+      "median_ms": 0.13
+    }
+  }
+}

@@ -209,3 +209,26 @@ textarea { resize:vertical; line-height:1.65 !important; }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; } }
 
 [data-toast-icon]:empty { display:none; }
+
+/* Workspace activity and discovery controls share the existing rectangular vocabulary. */
+.role-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
+.role-tools label { display: flex; flex-direction: column; gap: 8px; font-size: .82rem; min-width: 0; }
+.role-tools .search-field { grid-column: span 2; flex-direction: row; align-items: center; }
+.role-tools input, .role-tools select { width: 100%; min-width: 0; }
+.notification-card, .saved-card { border: 1px solid var(--line); border-radius: 6px; padding: 20px; margin-top: 16px; overflow-wrap: anywhere; }
+.notification-card h3, .saved-card h3 { margin: 0 0 8px; }
+.notification-card.unread { border-left: 3px solid var(--green, #477864); }
+.notification-card time { font-size: .82rem; color: var(--muted); }
+.unread-label { margin-left: 12px; font-size: .75rem; font-weight: 700; }
+.role-card-bottom { flex-wrap: wrap; gap: 12px; }
+@media (max-width: 600px) { .role-tools { grid-template-columns: 1fr; } .role-tools .search-field { grid-column: auto; } }
+.privacy-tools { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
+.privacy-tools h3 { margin-top: 24px; }
+.delete-account { margin-top: 24px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; }
+.delete-account summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+.delete-account form { margin-top: 16px; }
+.report-context { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; margin: 12px 0; border-left: 2px solid var(--line); }
+.message-bubble .text-button { display: block; margin-top: 8px; }
+.workspace-nav a { min-width: 0; overflow-wrap: anywhere; }
+[data-unread-count] { font-size: .75em; }
+@media(max-width:600px) { .workspace-nav a { flex-direction:column; gap:3px; } }

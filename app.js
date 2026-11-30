@@ -10,7 +10,7 @@ const state = {
   token: storage.get('clubyclub_token'), email: '', profile: null, pendingEmail: '',
   roles: new Map(), rolesPage: 1, rolesPages: 1, dashboardPage: 1, rolePage: 1,
   selectedRole: null, pendingRole: '', ownedRoles: new Map(), appliedRoles: new Set(),
-  authVersion: 0, sessionTimer: null, rolesRequest: 0, dashboardRequest: 0, matchesRequest: 0,
+  authVersion: 0, sessionTimer: null, rolesRequest: 0, dashboardRequest: 0, matchesRequest: 0, savedIds: new Set(), savedPage: 1, notificationPage: 1, notificationRequest: 0, savedRequest: 0, focusedApplication: "", lastNotificationRefresh: 0,
 };
 let toastTimer;
 let searchTimer;
@@ -59,16 +59,20 @@ let serviceCheck;
 function ensureService() {
   if (!serviceCheck) {
     serviceCheck = request(endpoint, { cache: 'no-store' }).then((result) => {
-      if (result.release !== 'workspace-v2.0') throw new Error('The workspace is being updated. Please try again shortly.');
+      if (result.release !== 'workspace-v2.0' || result.workspace_version !== 3) throw new Error('The workspace is being updated. Please try again shortly.');
     }).catch((error) => { serviceCheck = null; throw error; });
   }
   return serviceCheck;
 }
+const writeKeys = new Map();
 async function call(action, values = {}) {
+  const key = ['role_create','application_create','message_send','moderation_action'].includes(action) ? action + JSON.stringify(values) : '';
+  if (key) { if (!writeKeys.has(key)) writeKeys.set(key, crypto.randomUUID()); values = { ...values, request_id:writeKeys.get(key) }; }
   const token = values.token;
   try {
     await ensureService();
     const result = await request(endpoint, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ action, ...values }) });
+    if (key) writeKeys.delete(key);
     if (token && token !== state.token) throw new Error('Your sign-in changed. Please try again.');
     return result;
   } catch (error) {
@@ -95,8 +99,9 @@ async function withBusy(element, task, label = 'Saving…') {
 }
 function renderView(focus = false) {
   let view = window.location.hash.slice(1) || 'roles';
-  if (!['roles', 'account', 'dashboard', 'profile', 'matches', 'post-role'].includes(view)) view = 'roles';
-  if (['dashboard', 'profile', 'matches', 'post-role'].includes(view) && !state.profile) view = 'account';
+  if (!['roles', 'account', 'dashboard', 'profile', 'matches', 'post-role', 'notifications', 'saved', 'moderation'].includes(view)) view = 'roles';
+  if (['dashboard', 'profile', 'matches', 'post-role', 'notifications', 'saved', 'moderation'].includes(view) && !state.profile) view = 'account';
+  if (view === 'moderation' && !state.profile?.operator) view = 'account';
   if (view === 'post-role' && state.profile?.user_type !== 'club') view = 'dashboard';
   $$('.workspace-section').forEach((section) => { section.hidden = section.id !== view; });
   $$('[data-view-link]').forEach((link) => {
@@ -104,6 +109,14 @@ function renderView(focus = false) {
     else link.removeAttribute('aria-current');
   });
   if (focus) $('.workspace-section:not([hidden]) h2').focus({ preventScroll: true });
+  if (state.profile) {
+    loadNotifications();
+    if (view === 'matches') loadMatches();
+    if (view === 'moderation') loadModeration();
+    if (view === 'notifications') loadNotifications();
+    if (view === 'saved') loadSaved();
+    if (view === 'dashboard') loadDashboard();
+  }
 }
 function goView(view, focus = true) {
   if (location.hash !== '#' + view) history.pushState(null, '', '#' + view);
@@ -119,6 +132,8 @@ function updateAccountUI() {
   $('[data-account-email]').textContent = state.email;
   $('#account-title').textContent = signedIn ? 'Your account.' : 'Start with your email.';
   $$('[data-auth-nav]').forEach((link) => { link.hidden = !signedIn; });
+  $$('[data-operator-nav]').forEach(link => { link.hidden = !state.profile?.operator; });
+  $$('[data-candidate-nav]').forEach(link => { link.hidden = !signedIn || club; });
   $$('[data-club-nav]').forEach((link) => { link.hidden = !signedIn || !club; });
   $('[data-view-link="dashboard"]').textContent = club ? 'Roles & applicants' : 'Your applications';
   $('[data-rail-note]').textContent = signedIn ? (club ? 'Post a clear opening, review applications, and connect with accepted candidates.' : 'Keep your profile current. You choose whether clubs can discover you in matching.') : 'Browse without an account. Sign in when you find a role that interests you.';
@@ -134,9 +149,10 @@ function fillProfile(profile) {
   updateAccountUI();
 }
 function clearSession(keepStored = false) {
-  state.authVersion += 1;
+  state.authVersion += 1; writeKeys.clear();
   state.token = ''; state.email = ''; state.profile = null; state.pendingEmail = '';
-  state.ownedRoles.clear(); state.appliedRoles.clear();
+  state.ownedRoles.clear(); state.appliedRoles.clear(); state.savedIds.clear(); state.focusedApplication = ""; state.lastNotificationRefresh = 0;
+  ["[data-notifications-feed]", "[data-saved-feed]", "[data-unread-count]"].forEach(selector => $(selector).replaceChildren());
   clearTimeout(state.sessionTimer);
   clearInterval(resendTimer);
   if (!keepStored) { storage.remove('clubyclub_token'); storage.remove('clubyclub_email'); }
@@ -145,6 +161,8 @@ function clearSession(keepStored = false) {
   const codeButton = $('[data-start-form] button'); codeButton.disabled = false; codeButton.textContent = 'Email me a code';
   $('[data-match-feed]').replaceChildren(); $('[data-dashboard-feed]').replaceChildren();
   if ($('[data-role-dialog]').open) $('[data-role-dialog]').close();
+  $('[data-delete-form]').reset(); $('[data-delete-form]').hidden = true;
+  $('[data-moderation-feed]').replaceChildren(); $('[data-blocks-feed]').replaceChildren(); $('[data-report-form]').reset(); $('[data-report-dialog]').close();
   resetRoleForm(); updateAccountUI();
 }
 function setSessionExpiry(value) {
@@ -161,7 +179,7 @@ async function loadSession() {
     const result = await call('session_profile', { token: state.token });
     if (version !== state.authVersion) return;
     fillProfile(result.profile); setSessionExpiry(result.expires_at);
-    loadMatches(); loadDashboard();
+    loadDashboard(); loadNotifications();
   } catch (error) {
     if (version !== state.authVersion) return;
     // A network interruption must not silently discard a valid session.
@@ -181,7 +199,7 @@ function renderRoles() {
   if (!currentRoles.length) return;
   feed.innerHTML = currentRoles.map((role) => {
     const skillTags = role.skills ? '<div class="role-tags">' + role.skills.split(',').filter((skill) => skill.trim()).slice(0, 5).map((skill) => '<span>' + escapeHtml(skill.trim()) + '</span>').join('') + '</div>' : '';
-    return '<article class="feed-role"><div class="feed-role-top"><span class="role-category">' + escapeHtml(role.category) + '</span><span class="status-pill success">Open</span></div><h3>' + escapeHtml(role.title) + '</h3><p class="club-name">' + escapeHtml(role.club_name) + '</p><p class="role-excerpt">' + escapeHtml(role.description) + '</p>' + skillTags + '<div class="role-facts"><span>' + escapeHtml(role.location || 'Location not specified') + '</span><span>' + escapeHtml(role.commitment || 'Commitment not specified') + '</span></div><div class="role-card-bottom"><small>' + (role.deadline ? 'Apply by ' + escapeHtml(dateText(role.deadline)) : 'No set deadline') + '</small><button class="text-button" type="button" data-role-details="' + escapeHtml(role.role_id) + '">View role <span aria-hidden="true"><svg class="arrow-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span></button></div></article>';
+    return '<article class="feed-role"><div class="feed-role-top"><span class="role-category">' + escapeHtml(role.category) + '</span><span class="status-pill success">Open</span></div><h3>' + escapeHtml(role.title) + '</h3><p class="club-name">' + escapeHtml(role.club_name) + '</p><p class="role-excerpt">' + escapeHtml(role.description) + '</p>' + skillTags + '<div class="role-facts"><span>' + escapeHtml(role.location || 'Location not specified') + '</span><span>' + escapeHtml(role.commitment || 'Commitment not specified') + '</span></div><div class="role-card-bottom"><small>' + (role.deadline ? 'Apply by ' + escapeHtml(dateText(role.deadline)) : 'No set deadline') + '</small>' + saveControl(role.role_id) + '<button class="text-button" type="button" data-role-details="' + escapeHtml(role.role_id) + '">View role <span aria-hidden="true"><svg class="arrow-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span></button></div></article>';
   }).join('');
 }
 async function loadRoles(page = 1) {
@@ -189,19 +207,23 @@ async function loadRoles(page = 1) {
   const feed = $('[data-role-feed]');
   feed.setAttribute('aria-busy', 'true');
   $('[data-role-count]').textContent = 'Loading roles…';
-  const query = $('[data-role-search]').value.trim();
-  const category = $('[data-role-category]').value;
-  $('[data-clear-search]').hidden = !query && !category;
+  const filters = Object.fromEntries(new FormData($('[data-search-form]')));
+  const query = filters.query.trim(), category = filters.category;
+  const filtered = Object.entries(filters).some(([key,value]) => value && !(key === 'sort' && value === 'newest'));
+  $('[data-clear-search]').hidden = !filtered;
+  const url = new URL(location.href);
+  Object.entries(filters).forEach(([key, value]) => { if (value && !(key === 'sort' && value === 'newest')) url.searchParams.set(key,value); else url.searchParams.delete(key); });
+  url.searchParams.set('page', page); history.replaceState(null, '', url);
   try {
-    const result = await read('roles_list', { query, category, page });
+    const result = await read('roles_list', { ...filters, page });
     if (sequence !== state.rolesRequest) return;
     state.rolesPage = result.page; state.rolesPages = result.pages;
     currentRoles = result.roles;
     result.roles.forEach((role) => state.roles.set(role.role_id, role));
-    $('[data-role-count]').textContent = result.total + (result.total === 1 ? ' open role' : ' open roles') + (query || category ? ' matching your filters' : '');
-    if (!result.roles.length) feed.innerHTML = '<div class="empty-state"><span class="empty-mark" aria-hidden="true"><svg class="arrow-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span><h3>' + (query || category ? 'Try a different direction.' : 'The next opening starts here.') + '</h3><p>' + (query || category ? 'No open roles match these filters. Try another keyword or clear the filters.' : 'No open roles have been posted yet. Check back later or sign in as a club to post an opening.') + '</p></div>';
+    $('[data-role-count]').textContent = result.total + (result.total === 1 ? ' open role' : ' open roles') + (filtered ? ' matching your filters' : '');
+    if (!result.roles.length) feed.innerHTML = '<div class="empty-state"><span class="empty-mark" aria-hidden="true"><svg class="arrow-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span><h3>' + (filtered ? 'Try a different direction.' : 'The next opening starts here.') + '</h3><p>' + (filtered ? 'No open roles match these filters. Try another keyword or clear the filters.' : 'No open roles have been posted yet. Check back later or sign in as a club to post an opening.') + '</p></div>';
     else renderRoles();
-    rolesPager();
+    rolesPager(); refreshSavedStatus();
   } catch (error) {
     if (sequence !== state.rolesRequest) return;
     currentRoles = [];
@@ -227,7 +249,8 @@ async function openRole(roleId, trigger) {
     state.roles.set(role.role_id, role); state.selectedRole = role;
     const alreadyApplied = state.appliedRoles.has(role.role_id);
     const prompt = !state.profile ? '<p class="notice">Sign in to apply and share your profile with this club.</p><button class="button button-primary" type="button" data-detail-signin>Sign in to apply</button>' : state.profile.user_type === 'club' ? '<p class="notice">You’re using the club workspace. Switch to the student workspace in your account to apply.</p>' : alreadyApplied ? '<p class="notice">You have applied to this role. Follow its progress in your applications.</p>' : '';
-    $('[data-role-detail]').innerHTML = '<p class="role-category">' + escapeHtml(role.category) + '</p><h2 id="detail-title">' + escapeHtml(role.title) + '</h2><p class="detail-club">' + escapeHtml(role.club_name) + '</p><dl class="detail-facts"><div><dt>Location</dt><dd>' + escapeHtml(role.location || 'Not specified') + '</dd></div><div><dt>Time commitment</dt><dd>' + escapeHtml(role.commitment || 'Not specified') + '</dd></div><div><dt>Apply by</dt><dd>' + escapeHtml(role.deadline ? dateText(role.deadline) + ' (Pacific time)' : 'No set deadline') + '</dd></div></dl><h3>About the role</h3><p class="detail-description">' + escapeHtml(role.description) + '</p><h3>Skills wanted</h3><p>' + escapeHtml(role.skills || 'No specific skills listed.') + '</p><p><a class="text-link" href="' + escapeHtml(roleLink(role.role_id)) + '" data-copy-role>Copy link to this role</a></p>' + prompt;
+    $('[data-role-detail]').innerHTML = '<p class="role-category">' + escapeHtml(role.category) + '</p><h2 id="detail-title">' + escapeHtml(role.title) + '</h2><p class="detail-club">' + escapeHtml(role.club_name) + '</p><dl class="detail-facts"><div><dt>Location</dt><dd>' + escapeHtml(role.location || 'Not specified') + '</dd></div><div><dt>Time commitment</dt><dd>' + escapeHtml(role.commitment || 'Not specified') + '</dd></div><div><dt>Apply by</dt><dd>' + escapeHtml(role.deadline ? dateText(role.deadline) + ' (Pacific time)' : 'No set deadline') + '</dd></div></dl><h3>About the role</h3><p class="detail-description">' + escapeHtml(role.description) + '</p><h3>Skills wanted</h3><p>' + escapeHtml(role.skills || 'No specific skills listed.') + '</p><p><a class="text-link" href="' + escapeHtml(roleLink(role.role_id)) + '" data-copy-role>Copy link to this role</a></p>' + saveControl(role.role_id) + (state.profile ? '<button class="text-button" type="button" data-report-role="' + escapeHtml(role.role_id) + '">Report role</button>' : '') + prompt;
+    refreshSavedStatus([role.role_id]);
     $('[data-detail-application]').hidden = !state.profile || state.profile.user_type !== 'candidate' || alreadyApplied;
     const button = $('[data-application-form] button'); button.disabled = false; button.textContent = 'Send application';
     const url = new URL(location.href); url.searchParams.set('role', role.role_id); history.replaceState(null, '', url);
@@ -273,29 +296,37 @@ function pager(kind, page, pages) {
   return pages <= 1 ? '' : '<nav class="pagination" aria-label="' + (kind === 'dashboard' ? 'Application' : 'Posted role') + ' pages"><button class="button button-small button-outline" type="button" data-' + kind + '-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>Previous</button><span>Page ' + page + ' of ' + pages + '</span><button class="button button-small button-outline" type="button" data-' + kind + '-page="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>Next</button></nav>';
 }
 function renderApplication(application, mode) {
+  mode = application.mode || mode;
   const id = escapeHtml(application.application_id);
   const active = ['Submitted', 'Shortlisted'].includes(application.status);
   const action = (label, status, danger = false) => '<button class="text-button' + (danger ? ' danger' : '') + '" type="button" data-app-status="' + status + '" data-application-id="' + id + '">' + label + '</button>';
   let actions = '';
   if (mode === 'club' && active) actions = (application.status === 'Submitted' ? action('Shortlist', 'Shortlisted') : '') + action('Accept', 'Accepted') + action('Reject', 'Rejected', true);
   if (mode === 'candidate' && active) actions = action('Withdraw application', 'Withdrawn', true);
-  if (application.status === 'Accepted') actions += '<button class="text-button" type="button" data-view-messages="' + id + '">Open messages</button>';
+  if (application.status === 'Accepted') actions += '<button class="text-button" type="button" data-view-messages="' + id + '">Open messages' + (application.unread_messages ? ' (' + application.unread_messages + ' unread)' : '') + '</button>';
   return '<article class="application-card" data-application-card="' + id + '"><div class="application-card-top"><div><h4>' + escapeHtml(application.role_title) + '</h4><p class="feed-meta">' + escapeHtml(mode === 'club' ? application.candidate_name || 'Candidate' : application.club_name) + '</p></div><span class="application-status status-' + escapeHtml(application.status.toLowerCase()) + '">' + escapeHtml(application.status) + '</span></div>' + (mode === 'club' ? '<p>' + escapeHtml([application.candidate_school, application.candidate_skills].filter(Boolean).join(' · ') || 'No school or skills provided.') + '</p>' : '') + '<p class="application-note">' + escapeHtml(application.note || 'No application note added.') + '</p><p class="application-meta">Updated ' + escapeHtml(dateText(application.updated_at, true)) + '</p><div class="application-actions">' + actions + '</div><div class="application-messages" data-messages-for="' + id + '" hidden></div></article>';
 }
-async function loadDashboard() {
+let dashboardFlight = null;
+function loadDashboard() {
+  const key = [state.authVersion,state.dashboardPage,state.rolePage,state.focusedApplication].join(':');
+  if (dashboardFlight?.key === key) return dashboardFlight.promise;
+  const flight = {key,promise:renderDashboard().finally(()=>{if(dashboardFlight===flight)dashboardFlight=null;})};
+  dashboardFlight=flight;return flight.promise;
+}
+async function renderDashboard() {
   if (!state.profile) return;
   const version = state.authVersion;
   const sequence = ++state.dashboardRequest;
   const feed = $('[data-dashboard-feed]'); feed.setAttribute('aria-busy', 'true');
   try {
-    const result = await call('dashboard_data', { token: state.token, page: state.dashboardPage, role_page: state.rolePage });
+    const result = await call('dashboard_data', { token: state.token, page: state.dashboardPage, role_page: state.rolePage, application_id: state.focusedApplication });
     if (version !== state.authVersion || sequence !== state.dashboardRequest) return;
     state.dashboardPage = result.page; state.rolePage = result.role_page;
     state.ownedRoles = new Map(result.roles.map((role) => [role.role_id, role]));
     if (result.mode === 'candidate') result.applications.forEach((application) => state.appliedRoles.add(application.role_id));
     $('[data-dashboard-heading]').textContent = result.mode === 'club' ? 'Your roles & applicants.' : 'Your applications.';
     const owned = result.mode !== 'club' ? '' : '<section class="dashboard-panel"><div class="panel-heading"><h3>Your posted roles</h3><span>' + result.role_total + ' total</span></div>' + (result.roles.length ? result.roles.map((role) => '<article class="owned-role"><div><h4>' + escapeHtml(role.title) + '</h4><p>' + escapeHtml(role.club_name) + ' · ' + escapeHtml(role.expired && role.status === 'Open' ? 'Deadline passed' : role.status) + '</p></div><div class="application-actions"><button class="text-button" type="button" data-edit-role="' + escapeHtml(role.role_id) + '">Edit</button><button class="text-button" type="button" data-role-status="' + (role.status === 'Open' ? 'Closed' : 'Open') + '" data-role-id="' + escapeHtml(role.role_id) + '">' + (role.status === 'Open' ? 'Close role' : 'Reopen') + '</button></div></article>').join('') : '<div class="empty-state"><p>No roles posted yet.</p><a class="text-link" href="#post-role">Post your first opening</a></div>') + pager('owned', result.role_page, result.role_pages) + '</section>';
-    feed.innerHTML = '<div class="dashboard-stat"><strong>' + result.total + '</strong><span>' + (result.mode === 'club' ? 'applications received across your roles' : 'applications sent') + '</span></div>' + owned + '<section class="dashboard-panel applications-panel"><div class="panel-heading"><h3>' + (result.mode === 'club' ? 'Review applicants' : 'Application tracker') + '</h3><span>' + result.total + ' total</span></div>' + (result.applications.length ? '<div class="application-list">' + result.applications.map((application) => renderApplication(application, result.mode)).join('') + '</div>' : '<div class="empty-state"><h3>' + (result.mode === 'club' ? 'Ready when applications arrive.' : 'Your next step starts with a role.') + '</h3><p>' + (result.mode === 'club' ? 'Applications to your openings will appear here.' : 'Browse open roles and apply when you find a good fit.') + '</p>' + (result.mode === 'club' ? '' : '<a class="text-link" href="#roles">Explore open roles</a>') + '</div>') + pager('dashboard', result.page, result.pages) + '</section>';
+    feed.innerHTML = (state.focusedApplication ? '<button class="text-button" type="button" data-all-applications>Back to all applications</button>' : '') + '<div class="dashboard-stat"><strong>' + result.total + '</strong><span>' + (result.mode === 'club' ? 'applications received across your roles' : 'applications sent') + '</span></div>' + owned + '<section class="dashboard-panel applications-panel"><div class="panel-heading"><h3>' + (result.mode === 'club' ? 'Review applicants' : 'Application tracker') + '</h3><span>' + result.total + ' total</span></div>' + (result.applications.length ? '<div class="application-list">' + result.applications.map((application) => renderApplication(application, result.mode)).join('') + '</div>' : '<div class="empty-state"><h3>' + (result.mode === 'club' ? 'Ready when applications arrive.' : 'Your next step starts with a role.') + '</h3><p>' + (result.mode === 'club' ? 'Applications to your openings will appear here.' : 'Browse open roles and apply when you find a good fit.') + '</p>' + (result.mode === 'club' ? '' : '<a class="text-link" href="#roles">Explore open roles</a>') + '</div>') + pager('dashboard', result.page, result.pages) + '</section>';
   } catch (error) { if (version === state.authVersion && sequence === state.dashboardRequest) feed.innerHTML = '<div class="empty-state"><h3>Your workspace could not be loaded.</h3><p>' + escapeHtml(error.message) + '</p><button class="text-button" type="button" data-retry-dashboard>Try again</button></div>'; }
   finally { if (sequence === state.dashboardRequest) feed.setAttribute('aria-busy', 'false'); }
 }
@@ -306,7 +337,13 @@ async function loadMessages(card, applicationId, page = 1) {
   try {
     const result = await call('messages_list', { token: state.token, application_id: applicationId, page });
     if (version !== state.authVersion || !panel.isConnected) return;
-    panel.innerHTML = '<div class="thread-heading"><h5>Messages</h5><button class="text-button" type="button" data-hide-messages>Close conversation</button></div><div class="message-thread">' + (result.messages.length ? result.messages.map((item) => '<div class="message-bubble' + (item.sender_email === state.email ? ' mine' : '') + '"><small>' + (item.sender_email === state.email ? 'You' : 'Other participant') + '</small><p>' + escapeHtml(item.body) + '</p><time datetime="' + escapeHtml(item.sent_at) + '">' + escapeHtml(dateText(item.sent_at, true)) + '</time></div>').join('') : '<p class="empty-state">No messages yet. Start the conversation.</p>') + '</div>' + (result.pages > 1 ? '<nav class="pagination" aria-label="Conversation pages"><button class="text-button" type="button" data-message-page="' + (result.page + 1) + '"' + (result.page >= result.pages ? ' disabled' : '') + '>Older</button><span>Page ' + result.page + ' of ' + result.pages + '</span><button class="text-button" type="button" data-message-page="' + (result.page - 1) + '"' + (result.page <= 1 ? ' disabled' : '') + '>Newer</button></nav>' : '') + '<form class="message-form" data-message-form><label><span class="sr-only">Message</span><textarea name="body" rows="3" maxlength="2000" placeholder="Write a message…" required></textarea></label><button class="button button-primary" type="submit">Send message</button><p class="form-message full" role="status" data-message-result></p></form>';
+    panel.innerHTML = '<div class="thread-heading"><h5>Messages</h5><button class="text-button" type="button" data-hide-messages>Close conversation</button></div><div class="message-thread">' + (result.messages.length ? result.messages.map((item) => '<div class="message-bubble' + (item.sender_email === state.email ? ' mine' : '') + '"><small>' + (item.sender_email === state.email ? 'You' : 'Other participant') + '</small><p>' + escapeHtml(item.body) + '</p><time datetime="' + escapeHtml(item.sent_at) + '">' + escapeHtml(dateText(item.sent_at, true)) + '</time>' + (item.sender_email !== state.email ? '<button class="text-button" type="button" data-report-message-id="' + escapeHtml(item.message_id) + '">Report message</button>' : '') + '</div>').join('') : '<p class="empty-state">No messages yet. Start the conversation.</p>') + '</div>' + (result.pages > 1 ? '<nav class="pagination" aria-label="Conversation pages"><button class="text-button" type="button" data-message-page="' + (result.page + 1) + '"' + (result.page >= result.pages ? ' disabled' : '') + '>Older</button><span>Page ' + result.page + ' of ' + result.pages + '</span><button class="text-button" type="button" data-message-page="' + (result.page - 1) + '"' + (result.page <= 1 ? ' disabled' : '') + '>Newer</button></nav>' : '') + '<form class="message-form" data-message-form><label><span class="sr-only">Message</span><textarea name="body" rows="3" maxlength="2000" placeholder="Write a message…" required></textarea></label><button class="button button-primary" type="submit">Send message</button><p class="form-message full" role="status" data-message-result></p></form>';
+    panel.insertAdjacentHTML('beforeend', '<p class="form-note">Blocking stops new messages in both directions across your conversations. Existing records remain available.</p><button class="text-button" type="button" data-block-application="' + escapeHtml(applicationId) + '" data-block-value="' + (result.blocked_by_you ? 'no' : 'yes') + '">' + (result.blocked_by_you ? 'Unblock participant' : 'Block participant') + '</button>');
+    if (!result.can_send) { $('[data-message-form]',panel).hidden = true; panel.insertAdjacentHTML('beforeend','<p class="notice">Messaging is unavailable for this conversation. You can still read its history.</p>'); }
+    if (!panel.hidden && !panel.closest('.workspace-section')?.hidden && document.visibilityState === 'visible') {
+      await call('messages_read', { token: state.token, application_id: applicationId, message_ids: result.messages.map(m => m.message_id).join(',') });
+      signalActivity();
+    }
   } catch (error) { if (version === state.authVersion && panel.isConnected) panel.innerHTML = '<p class="form-message error">' + escapeHtml(error.message) + '</p><button class="text-button" type="button" data-view-messages="' + escapeHtml(applicationId) + '">Try again</button>'; }
   finally { panel.removeAttribute('aria-busy'); }
 }
@@ -354,7 +391,7 @@ $('[data-verify-form]').addEventListener('submit', async (event) => {
       fillProfile(result.profile); setSessionExpiry(result.expires_at);
       clearInterval(resendTimer); form.reset();
       message('[data-account-message]', 'You’re signed in.');
-      loadMatches(); loadDashboard();
+      loadMatches(); loadDashboard(); loadNotifications();
       if (state.pendingRole) { const roleId = state.pendingRole; state.pendingRole = ''; goView('roles'); openRole(roleId); }
       else goView(result.profile.display_name ? 'dashboard' : 'profile');
       showToast('Signed in', 'Your workspace is ready.');
@@ -422,7 +459,7 @@ $('[data-application-form]').addEventListener('submit', async (event) => {
 });
 $('[data-search-form]').addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(searchTimer); loadRoles(); });
 $('[data-role-search]').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadRoles(), 350); });
-$('[data-role-category]').addEventListener('change', () => { clearTimeout(searchTimer); loadRoles(); });
+$('[data-search-form]').addEventListener('change', () => { clearTimeout(searchTimer); loadRoles(); });
 $('[data-clear-search]').addEventListener('click', () => { $('[data-search-form]').reset(); loadRoles(); });
 $('[data-role-prev]').addEventListener('click', () => loadRoles(state.rolesPage - 1));
 $('[data-role-next]').addEventListener('click', () => loadRoles(state.rolesPage + 1));
@@ -434,7 +471,7 @@ document.addEventListener('click', async (event) => {
   const button = event.target.closest('button, a');
   if (!button || button.disabled) return;
   const data = button.dataset;
-  if (data.viewLink) { event.preventDefault(); goView(data.viewLink); }
+  if (data.viewLink) { event.preventDefault(); if (data.viewLink === 'dashboard') state.focusedApplication = ''; goView(data.viewLink); }
   if (data.roleDetails) openRole(data.roleDetails, button);
   if ('retryRoles' in data) loadRoles();
   if ('retryMatches' in data) loadMatches();
@@ -492,9 +529,162 @@ window.addEventListener('storage', (event) => {
   }
 });
 const params = new URLSearchParams(location.search);
-if (['Leadership', 'Operations', 'Creative', 'Community'].includes(params.get('category'))) $('[data-role-category]').value = params.get('category');
+for (const [key, value] of params) if ($('[data-search-form]').elements[key]) $('[data-search-form]').elements[key].value = value;
 if (['candidate', 'club'].includes(params.get('type'))) $('[data-start-form]').elements.user_type.value = params.get('type');
 $('[data-year]').textContent = new Date().getFullYear();
 renderView();
 loadSession().then(() => { if (params.get('role')) openRole(params.get('role')); });
-loadRoles();
+loadRoles(Number(params.get('page')) || 1);
+
+function saveControl(id) {
+  if (state.profile?.user_type !== 'candidate') return '';
+  const saved = state.savedIds.has(id);
+  return '<button class="text-button" type="button" data-save-role="' + escapeHtml(id) + '" aria-pressed="' + saved + '">' + (saved ? 'Unsave role' : 'Save role') + '</button>';
+}
+async function refreshSavedStatus(ids = currentRoles.map(r => r.role_id)) {
+  if (state.profile?.user_type !== 'candidate' || !ids.length) return;
+  const version = state.authVersion;
+  try {
+    const result = await call('saved_status', { token: state.token, role_ids: ids.join(',') });
+    if (version !== state.authVersion) return;
+    ids.forEach(id => state.savedIds.delete(id)); result.saved_ids.forEach(id => state.savedIds.add(id));
+    $$('[data-save-role]').forEach(button => { const saved = state.savedIds.has(button.dataset.saveRole); button.textContent = saved ? 'Unsave role' : 'Save role'; button.setAttribute('aria-pressed', String(saved)); });
+  } catch { /* A save action still verifies state on the server. */ }
+}
+async function loadSaved() {
+  if (!state.profile) return;
+  const version = state.authVersion, sequence = ++state.savedRequest, feed = $('[data-saved-feed]');
+  feed.setAttribute('aria-busy', 'true');
+  try {
+    const result = await call('saved_roles_list', { token: state.token, page: state.savedPage });
+    if (version !== state.authVersion || sequence !== state.savedRequest) return;
+    state.savedPage = result.page; result.roles.forEach(r => state.savedIds.add(r.role_id));
+    feed.innerHTML = result.roles.length ? result.roles.map(role => '<article class="saved-card"><span class="role-category">' + escapeHtml(role.category) + '</span><h3>' + escapeHtml(role.title) + '</h3><p>' + escapeHtml(role.club_name) + '</p><p>' + (role.available ? 'Open for applications' : escapeHtml(role.unavailable_reason)) + '</p><div class="application-actions">' + saveControl(role.role_id) + (role.available ? '<button class="text-button" type="button" data-role-details="' + escapeHtml(role.role_id) + '">View role</button>' : '<button class="text-button" disabled>Applications unavailable</button>') + '</div></article>').join('') + pager('saved',result.page,result.pages) : '<div class="empty-state"><h3>No saved roles yet.</h3><p>Save an opening while browsing to return to it later.</p><a class="text-link" href="#roles">Explore roles</a></div>';
+  } catch (error) { if (version === state.authVersion) feed.innerHTML = '<p class="form-message error">' + escapeHtml(error.message) + '</p><button class="text-button" data-refresh-saved>Try again</button>'; }
+  finally { if (sequence === state.savedRequest) feed.removeAttribute('aria-busy'); }
+}
+async function loadNotifications(force = false) {
+  if (!state.profile || (!force && Date.now() - state.lastNotificationRefresh < 30000)) return;
+  state.lastNotificationRefresh = Date.now();
+  const version = state.authVersion, sequence = ++state.notificationRequest, feed = $('[data-notifications-feed]');
+  feed.setAttribute('aria-busy', 'true');
+  try {
+    const result = await call('notifications_list', { token: state.token, page: state.notificationPage });
+    if (version !== state.authVersion || sequence !== state.notificationRequest) return;
+    state.notificationPage = result.page;
+    $('[data-unread-count]').textContent = result.unread ? '(' + result.unread + ' unread)' : '';
+    $('[data-read-all]').disabled = !result.unread;
+    feed.innerHTML = result.notifications.length ? result.notifications.map(n => '<article class="notification-card' + (n.read ? '' : ' unread') + '"><div><h3>' + escapeHtml(n.label) + '</h3><time datetime="' + escapeHtml(n.created_at) + '">' + escapeHtml(dateText(n.created_at,true)) + '</time>' + (!n.read ? '<span class="unread-label">Unread</span>' : '') + '</div><div class="application-actions"><button class="text-button" type="button" data-open-notification="' + escapeHtml(n.application_id) + '" data-notification-kind="' + n.kind + '">Open ' + (n.kind === 'message' ? 'conversation' : 'application') + '</button>' + (!n.read ? '<button class="text-button" type="button" data-read-notification="' + n.notification_id + '">Mark as read</button>' : '') + '</div></article>').join('') + pager('notification',result.page,result.pages) : '<div class="empty-state"><h3>You’re up to date.</h3><p>Application and message updates will appear here.</p></div>';
+  } catch (error) { if (version === state.authVersion) { state.lastNotificationRefresh = 0; feed.innerHTML = '<p class="form-message error">' + escapeHtml(error.message) + '</p><button class="text-button" data-refresh-notifications>Try again</button>'; } }
+  finally { if (sequence === state.notificationRequest) feed.removeAttribute('aria-busy'); }
+}
+function signalActivity() { storage.set('clubyclub_activity', String(Date.now()) + Math.random()); loadNotifications(true); }
+window.addEventListener('focus', () => { loadNotifications(); if (state.profile?.user_type === 'candidate') refreshSavedStatus(); });
+window.addEventListener('storage', event => { if (event.key === 'clubyclub_activity' && state.profile) { loadNotifications(true); if (location.hash === '#saved') loadSaved(); refreshSavedStatus(); } });
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button'); if (!button || button.disabled) return;
+  const d = button.dataset;
+  if ('refreshNotifications' in d) loadNotifications(true);
+  if ('refreshSaved' in d) loadSaved();
+  if (d.savedPage) { state.savedPage = Number(d.savedPage); loadSaved(); }
+  if (d.notificationPage) { state.notificationPage = Number(d.notificationPage); loadNotifications(true); }
+  if ('allApplications' in d) { state.focusedApplication = ''; loadDashboard(); }
+  if (d.saveRole) await withBusy(button, async () => {
+    try {
+      const result = await call('saved_role_set', { token: state.token, role_id: d.saveRole, saved: state.savedIds.has(d.saveRole) ? 'no' : 'yes' });
+      if (result.saved) state.savedIds.add(d.saveRole); else state.savedIds.delete(d.saveRole);
+      showToast(result.saved ? 'Role saved' : 'Role removed from saved');
+      if (location.hash === '#saved') loadSaved();
+      signalActivity();
+    } catch (error) { showToast('Could not update saved roles',error.message,true); }
+  });
+  if (d.saveRole) refreshSavedStatus([d.saveRole]);
+  if (d.readNotification || 'readAll' in d) await withBusy(button, async () => {
+    try { await call('notifications_read',{ token:state.token, notification_id:d.readNotification || '', all:'readAll' in d ? 'yes' : 'no' }); signalActivity(); }
+    catch(error) { showToast('Could not mark notifications read',error.message,true); }
+  });
+  if (d.openNotification) await withBusy(button, async () => {
+    state.focusedApplication = d.openNotification;
+    // Load the precise authorized application, even if it is outside the current page.
+    history.pushState(null,'','#dashboard');
+    $$('.workspace-section').forEach(section => { section.hidden = section.id !== 'dashboard'; });
+    await loadDashboard();
+    const card = $$('[data-application-card]').find(card => card.dataset.applicationCard === d.openNotification);
+    if (!card) { showToast('Application unavailable','Refresh your workspace and try again.',true); return; }
+    card.tabIndex = -1; card.focus();
+    try {
+      await call('application_open', { token:state.token, application_id:d.openNotification });
+      if (d.notificationKind === 'message') await loadMessages(card,d.openNotification);
+      signalActivity();
+    } catch(error) { showToast('Could not open update',error.message,true); }
+  });
+});
+
+let reportTarget = null;
+let moderationPage = 1;
+let moderationRequest = 0;
+async function loadModeration() {
+  if (!state.profile?.operator) return;
+  const version = state.authVersion, sequence = ++moderationRequest, feed = $('[data-moderation-feed]');
+  feed.setAttribute('aria-busy','true');
+  try {
+    const result = await call('moderation_list',{token:state.token,page:moderationPage,status:$('[data-report-status]').value});
+    if (version !== state.authVersion || sequence !== moderationRequest) return;
+    moderationPage=result.page;
+    feed.innerHTML=result.reports.length ? result.reports.map(r => '<article class="saved-card"><h3>' + escapeHtml(r.type + ': ' + r.reason) + '</h3><p>' + escapeHtml(r.status + ' · ' + dateText(r.created_at,true)) + '</p><blockquote class="report-context">' + escapeHtml(r.content) + '</blockquote><p>' + escapeHtml(r.details || 'No additional details.') + '</p><p>' + escapeHtml(r.decision || 'No decision recorded.') + '</p><form class="form-grid" data-moderation-form="' + escapeHtml(r.report_id) + '"><label>Action<select name="decision">' + r.actions.map(action => '<option value="' + action + '">' + ({resolve:'Record review',hide:'Hide listing',restore:'Restore listing',restrict:'Restrict account',unrestrict:'Restore account access'}[action]) + '</option>').join('') + '</select></label><label>Decision note<textarea name="note" required maxlength="1000" rows="3"></textarea></label><button class="button button-outline" type="submit">Record decision</button><p class="form-message" data-decision-message role="status"></p></form></article>').join('') + pager('moderation',result.page,result.pages) : '<div class="empty-state"><h3>No reports in this view.</h3><p>New reports appear here for operator review.</p></div>';
+  } catch(error) { if(version===state.authVersion) feed.innerHTML='<p class="form-message error">'+escapeHtml(error.message)+'</p><button class="text-button" data-refresh-moderation>Try again</button>'; }
+  finally { if(sequence===moderationRequest) feed.removeAttribute('aria-busy'); }
+}
+async function loadBlocks(page=1) {
+  const version=state.authVersion;
+  try {
+    const result=await call('blocks_list',{token:state.token,page}); if(version!==state.authVersion) return;
+    $('[data-blocks-feed]').innerHTML=result.blocks.length ? result.blocks.map(r=>'<article class="saved-card"><p>Participant blocked '+escapeHtml(dateText(r.blocked_at,true))+'</p><button class="text-button" type="button" data-block-application="'+escapeHtml(r.application_id)+'" data-block-value="no">Unblock participant</button></article>').join('')+pager('blocks',result.page,result.pages) : '<p>No participants blocked.</p>';
+  } catch(error) { if(version===state.authVersion) $('[data-blocks-feed]').textContent=error.message; }
+}
+$('[data-report-status]').addEventListener('change',()=>{moderationPage=1;loadModeration();});
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('button'); if(!button || button.disabled) return; const d=button.dataset;
+  if('refreshModeration' in d) loadModeration();
+  if(d.moderationPage) {moderationPage=Number(d.moderationPage);loadModeration();}
+  if('loadBlocks' in d || d.blocksPage) loadBlocks(Number(d.blocksPage)||1);
+  if('closeReport' in d) $('[data-report-dialog]').close();
+  if(d.reportRole || d.reportMessageId) {
+    reportTarget={type:d.reportRole?'role':'message',target_id:d.reportRole || d.reportMessageId};
+    $('[data-report-form]').reset(); message('[data-report-message]',''); $('[data-report-dialog]').showModal();
+  }
+  if('exportAccount' in d) await withBusy(button,async()=>{
+    try {
+      const result=await call('account_export',{token:state.token});
+      const url=URL.createObjectURL(new Blob([JSON.stringify(result.data,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='clubyclub-account-'+new Date().toISOString().slice(0,10)+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      message('[data-privacy-message]','Your account export is ready. Keep it somewhere private.');
+    } catch(error) {message('[data-privacy-message]',error.message,true);}
+  },'Preparing export…');
+  if('deleteStart' in d) await withBusy(button,async()=>{
+    try {const result=await call('account_delete_start',{token:state.token});$('[data-delete-form]').hidden=false;message('[data-privacy-message]',result.message);$('[data-delete-form] [name=code]').focus();}
+    catch(error){message('[data-privacy-message]',error.message,true);}
+  },'Sending deletion code…');
+  if(d.blockApplication) {
+    if(!await confirmChange(d.blockValue==='yes'?'Block this participant?':'Unblock this participant?',d.blockValue==='yes'?'This prevents new messages in both directions across your conversations. It does not cancel applications, hide public roles, or remove existing messages.':'Messaging can resume if neither participant has a block or account restriction.','Confirm')) return;
+    await withBusy(button,async()=>{
+      try{await call('block_set',{token:state.token,application_id:d.blockApplication,blocked:d.blockValue});const card=button.closest('[data-application-card]');if(card)await loadMessages(card,d.blockApplication);else loadBlocks();showToast(d.blockValue==='yes'?'Participant blocked':'Participant unblocked');}
+      catch(error){showToast('Could not update block',error.message,true);}
+    });
+  }
+});
+$('[data-report-form]').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget;
+  await withBusy(form,async()=>{try{const result=await call('report_create',{token:state.token,...reportTarget,...Object.fromEntries(new FormData(form))});$('[data-report-dialog]').close();showToast('Report received',result.message);}catch(error){message('[data-report-message]',error.message,true);}},'Submitting…');
+});
+$('[data-delete-form]').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget;
+  if(!await confirmChange('Permanently delete your account?','Your account content will be removed and shared records anonymized as described above. This cannot be undone.','Delete permanently'))return;
+  await withBusy(form,async()=>{try{await call('account_delete',{token:state.token,...Object.fromEntries(new FormData(form))});clearSession();goView('account');message('[data-account-message]','Your account was deleted. Shared records have been anonymized.');}catch(error){message('[data-privacy-message]',error.message,true);}},'Deleting account…');
+});
+$('[data-moderation-feed]').addEventListener('submit',async event=>{
+  const form=event.target.closest('[data-moderation-form]');if(!form)return;event.preventDefault();
+  const values=Object.fromEntries(new FormData(form));
+  if(!await confirmChange('Record this moderation decision?','The selected action will be applied and recorded in the private audit trail.','Record decision'))return;
+  await withBusy(form,async()=>{try{await call('moderation_action',{token:state.token,report_id:form.dataset.moderationForm,...values});loadModeration();loadRoles();showToast('Decision recorded');}catch(error){$('[data-decision-message]',form).textContent=error.message;}});
+});

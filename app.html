@@ -32,9 +32,12 @@
       <nav class="workspace-nav" aria-label="Workspace navigation">
         <a href="#roles" data-view-link="roles"><span>Explore roles</span><span aria-hidden="true"><svg class="arrow-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span></a>
         <a href="#dashboard" data-view-link="dashboard" data-auth-nav hidden>Applications</a>
+        <a href="#notifications" data-view-link="notifications" data-auth-nav hidden>Notifications <span data-unread-count aria-live="polite"></span></a>
+        <a href="#saved" data-view-link="saved" data-candidate-nav hidden>Saved roles</a>
         <a href="#matches" data-view-link="matches" data-auth-nav hidden>Profile matches</a>
         <a href="#profile" data-view-link="profile" data-auth-nav hidden>Your profile</a>
         <a href="#post-role" data-view-link="post-role" data-club-nav hidden>Post a role</a>
+        <a href="#moderation" data-view-link="moderation" data-operator-nav hidden>Moderation</a>
         <a href="#account" data-view-link="account">Account</a>
       </nav>
       <div class="rail-note"><span class="section-kicker">A useful first step</span><p data-rail-note>Browse without an account. Sign in when you find a role that interests you.</p></div>
@@ -46,11 +49,16 @@
         <div class="card-heading"><div><p class="section-kicker">Find your next contribution</p><h2 id="roles-title" tabindex="-1">Explore open roles.</h2></div><button class="text-button" data-refresh-roles type="button">Refresh</button></div>
         <p class="section-intro">Search what clubs have posted. Open a role to read the details before you apply.</p>
         <form class="role-tools" data-search-form role="search">
-          <label class="search-field"><span class="sr-only">Search roles, clubs, skills, or locations</span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><input data-role-search type="search" placeholder="Role, club, skill, or location"></label>
-          <label><span class="sr-only">Filter by category</span><select data-role-category><option value="">All categories</option><option>Leadership</option><option>Operations</option><option>Creative</option><option>Community</option></select></label>
+          <label class="search-field"><span class="sr-only">Search roles, clubs, skills, or locations</span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><input data-role-search name="query" type="search" placeholder="Role, club, skill, or location"></label>
+          <label><span class="sr-only">Filter by category</span><select name="category" data-role-category><option value="">All categories</option><option>Leadership</option><option>Operations</option><option>Creative</option><option>Community</option></select></label>
+          <label>Location<input name="location" placeholder="School or city" maxlength="120"></label>
+          <label>Work arrangement<select name="work_arrangement"><option value="">Any arrangement</option><option value="campus">Campus</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option></select></label>
+          <label>Weekly hours, at most<input name="max_hours" type="number" min="0" max="168" step="0.5" placeholder="Any"></label>
+          <label>Deadline on or before<input name="deadline_before" type="date"></label>
+          <label>Sort<select name="sort"><option value="newest">Newest first</option><option value="closing">Closing soon</option></select></label>
           <button class="button button-dark" type="submit">Search</button>
         </form>
-        <div class="results-bar"><p data-role-count role="status">Loading roles…</p><button class="text-button" data-clear-search type="button" hidden>Clear filters</button></div>
+        <div class="results-bar"><p data-role-count role="status">Loading roles…</p><button class="text-button" data-clear-search type="button" hidden>Reset filters</button></div>
         <div class="role-feed" data-role-feed aria-busy="true"><p class="empty-state">Loading open roles…</p></div>
         <nav class="pagination" aria-label="Role results pages" data-role-pagination hidden><button class="button button-small button-outline" data-role-prev type="button">Previous</button><span data-role-page></span><button class="button button-small button-outline" data-role-next type="button">Next</button></nav>
       </section>
@@ -74,6 +82,17 @@
         <div data-signed-in hidden>
           <div class="account-summary"><div><span class="section-kicker">Signed in as</span><strong data-account-email></strong><p data-session-expiry></p></div><button class="button button-outline" data-signout type="button">Sign out</button></div>
           <form data-type-form class="form-grid workspace-type-form"><label>Workspace type<select name="user_type"><option value="candidate">Student: find and apply to roles</option><option value="club">Club: post roles and review applicants</option></select></label><button class="button button-dark" type="submit">Switch workspace</button><p class="form-note full">Your profiles, posted roles, and applications stay saved when you switch. Each workspace shows the tools relevant to it.</p></form>
+          <section class="privacy-tools" aria-labelledby="privacy-tools-title"><h3 id="privacy-tools-title">Your data</h3>
+            <p>Download your profile, roles, saved list, application history, notifications, and your authored messages as JSON. Other participants’ profile details and message text are omitted from the export.</p>
+            <button class="button button-outline" type="button" data-export-account>Download my data</button>
+            <details class="delete-account"><summary>Delete my account</summary>
+              <p>Your profile, saved list, notification receipts, interest-list entries, and authored message text will be removed. Your roles close and lose their content. Shared applications retain anonymous IDs, statuses, and timestamps; the other participant’s content stays available. Reports lose your submitted details. A hashed deletion marker prevents older backups from restoring your account. Provider backups and text written by other people may still contain information about you.</p>
+              <p>This cannot be undone. If a deletion is interrupted, access is revoked immediately and the operator can finish removing the remaining records.</p>
+              <button class="button button-outline" type="button" data-delete-start>Email a deletion code</button>
+              <form class="form-grid" data-delete-form hidden><label>Deletion code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><label>Type DELETE to confirm<input name="confirm" pattern="DELETE" required autocomplete="off"></label><button class="button button-dark" type="submit">Delete my account permanently</button></form>
+            </details><p class="form-message" data-privacy-message role="status"></p>
+            <h3>Blocked participants</h3><p>Blocking prevents new messages in either direction across your conversations. Existing records remain available. It does not hide public roles, cancel applications, or block contact outside this website.</p><button class="text-button" type="button" data-load-blocks>Manage blocks</button><div data-blocks-feed></div>
+          </section>
         </div>
         <p class="form-message" data-account-message role="status"></p>
       </section>
@@ -110,6 +129,8 @@
           <label>Category<select name="category"><option>Leadership</option><option>Operations</option><option>Creative</option><option>Community</option></select></label>
           <label>Time commitment<input name="commitment" maxlength="120" placeholder="e.g. 2–4 hours per week"></label>
           <label>Location<input name="location" maxlength="120" placeholder="Campus, remote, or hybrid"></label>
+          <label>Work arrangement<select name="work_arrangement"><option value="">Not specified</option><option value="campus">Campus</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option></select></label>
+          <label>Hours per week<input name="hours_per_week" type="number" min="0" max="168" step="0.5"><span class="field-hint">Optional structured value for filtering. Keep any extra context in Time commitment.</span></label>
           <label>Skills wanted<input name="skills" maxlength="500" placeholder="Design, outreach, event planning"></label>
           <label>Application deadline<input name="deadline" type="date"><span class="field-hint">Optional. Applications close at the end of this date in Pacific time.</span></label>
           <label class="full">What will this person do?<textarea name="description" rows="6" required maxlength="2000" placeholder="Responsibilities, expectations, and what applicants should know."></textarea></label>
@@ -118,6 +139,21 @@
         <p class="form-message" data-role-message role="status"></p>
       </section>
 
+      <section class="app-card workspace-section" id="moderation" data-protected hidden aria-labelledby="moderation-title">
+        <div class="card-heading"><h2 id="moderation-title" tabindex="-1">Moderation.</h2><button class="text-button" type="button" data-refresh-moderation>Refresh</button></div><p>Reports are private. Review the context before acting. Hide and restore affect discovery and new applications; restrict and unrestrict affect the account’s posting, decisions, applications, and messages. Existing records and privacy tools remain available.</p>
+        <label>Report status<select data-report-status><option value="">All reports</option><option value="Open">Open</option><option value="Reviewed">Reviewed</option></select></label><div data-moderation-feed></div>
+      </section>
+      <section class="app-card workspace-section" id="notifications" data-protected hidden aria-labelledby="notifications-title">
+        <div class="card-heading"><h2 id="notifications-title" tabindex="-1">Notifications.</h2><button class="text-button" type="button" data-refresh-notifications>Refresh</button></div>
+        <p class="section-intro">Application updates and new messages. Message text stays inside its conversation. Updates refresh when you return to this tab or workspace.</p>
+        <button class="button button-outline" type="button" data-read-all>Mark all notifications as read</button>
+        <div data-notifications-feed aria-live="polite"></div>
+      </section>
+      <section class="app-card workspace-section" id="saved" data-protected hidden aria-labelledby="saved-title">
+        <div class="card-heading"><h2 id="saved-title" tabindex="-1">Saved roles.</h2><button class="text-button" type="button" data-refresh-saved>Refresh</button></div>
+        <p class="section-intro">Your saved list follows your account across devices. Unavailable roles keep their saved title and club so you can recognize them.</p>
+        <div data-saved-feed></div>
+      </section>
       <section class="app-card workspace-section" id="dashboard" data-protected hidden aria-labelledby="dashboard-title">
         <div class="card-heading"><div><p class="section-kicker">Keep things moving</p><h2 id="dashboard-title" tabindex="-1" data-dashboard-heading>Your applications.</h2></div><button class="text-button" data-refresh-dashboard type="button">Refresh</button></div>
         <div class="dashboard-grid" data-dashboard-feed><p class="empty-state">Sign in to load your workspace.</p></div>
@@ -137,6 +173,7 @@
   <p class="form-message" data-application-message role="status"></p>
 </dialog>
 <dialog class="confirm-dialog" data-confirm-dialog aria-labelledby="confirm-title" aria-describedby="confirm-description"><h2 id="confirm-title" data-confirm-title>Confirm change</h2><p id="confirm-description" data-confirm-description></p><form method="dialog" class="dialog-actions"><button class="button button-outline" value="cancel" autofocus>Cancel</button><button class="button button-dark" value="confirm" data-confirm-button>Confirm</button></form></dialog>
+<dialog class="confirm-dialog" data-report-dialog aria-labelledby="report-title"><h2 id="report-title">Report a concern</h2><p>Reports go to the operator and are not shown to the reported account.</p><form data-report-form class="form-grid"><label class="full">Reason<select name="reason"><option value="misleading">Misleading information</option><option value="spam">Spam</option><option value="harassment">Harassment</option><option value="other">Other concern</option></select></label><label class="full">Details (optional)<textarea name="details" maxlength="1000" rows="4"></textarea></label><div class="dialog-actions full"><button class="button button-outline" type="button" data-close-report>Cancel</button><button class="button button-dark" type="submit">Submit report</button></div><p class="form-message full" data-report-message role="status"></p></form></dialog>
 <div class="toast" role="status" aria-live="polite" data-toast><span aria-hidden="true" data-toast-icon></span><div><strong data-toast-title></strong><small data-toast-message></small></div></div>
 <script src="config.js"></script><script src="app.js"></script>
 </body>
