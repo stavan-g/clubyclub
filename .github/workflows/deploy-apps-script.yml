@@ -1,37 +1,43 @@
-name: Deploy Apps Script
-
+name: Validate and publish Clubyclub
 on:
   push:
     branches: [main]
-    paths:
-      - google-apps-script.gs
-      - config.js
-      - app.js
-      - script.js
-      - scripts/backend-fixture.mjs
-      - scripts/backend.test.mjs
-      - apps-script.deploy.json
-      - scripts/deploy-apps-script.mjs
-      - scripts/deploy-apps-script.test.mjs
-      - .github/workflows/deploy-apps-script.yml
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Check the connection or deploy the backend
-        type: choice
-        options: [check, deploy]
-        default: check
-
 permissions:
   contents: read
-
 concurrency:
-  group: clubyclub-apps-script
+  group: clubyclub-release-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        theme: [light, dark]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Validate backend, deployment, recovery and browser flows
+        env:
+          TEST_COLOR_SCHEME: ${{ matrix.theme }}
+        run: |
+          node --check < google-apps-script.gs
+          for file in app.js script.js theme.js navigation.js; do node --check "$file"; done
+          node --test scripts/*.test.mjs
+          export CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          test -x "$CHROMIUM_EXECUTABLE"
+          node scripts/browser-check.mjs
+  backend:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,43 +48,60 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate code and deployment behavior
-        run: |
-          node --check < google-apps-script.gs
-          node --check app.js
-          node --check script.js
-          node --test scripts/backend.test.mjs scripts/deploy-apps-script.test.mjs
-      - name: Check Google authorization is configured
-        id: auth
+      - name: Deploy backend before frontend
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           APPS_SCRIPT_OWNER_EMAIL: ${{ secrets.APPS_SCRIPT_OWNER_EMAIL }}
-        run: |
-          if [ -n "$CLASPRC_JSON" ] && [ -n "$APPS_SCRIPT_OWNER_EMAIL" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Awaiting Google authorization: add the CLASPRC_JSON and APPS_SCRIPT_OWNER_EMAIL Actions secrets. No Apps Script code was changed." >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Choose check or deploy
-        id: mode
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REQUESTED_MODE: ${{ inputs.mode }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          mode=check
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            mode="$REQUESTED_MODE"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            changed=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- google-apps-script.gs config.js)
-            if [ -n "$changed" ]; then mode=deploy; fi
+          test -n "$CLASPRC_JSON" || { echo '::error::Missing existing Google deployment authorization'; exit 1; }
+          test -n "$APPS_SCRIPT_OWNER_EMAIL" || { echo '::error::Missing expected Apps Script owner'; exit 1; }
+          mode=deploy
+          if [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA" 2>/dev/null; then
+            if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- google-apps-script.gs config.js; then mode=check; fi
           fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: ${{ steps.mode.outputs.mode == 'deploy' && 'Publish and verify live backend' || 'Check Google connection only' }}
-        if: steps.auth.outputs.ready == 'true'
+          node scripts/deploy-apps-script.mjs "$mode"
+          node scripts/verify-live.mjs backend
+  pages:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use tested workflow as Pages publishing source
         env:
-          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-          APPS_SCRIPT_OWNER_EMAIL: ${{ secrets.APPS_SCRIPT_OWNER_EMAIL }}
-          DEPLOY_MODE: ${{ steps.mode.outputs.mode }}
-        run: node scripts/deploy-apps-script.mjs "$DEPLOY_MODE"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.build_type')
+          if [ "$source" != workflow ]; then
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow > /dev/null
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.build_type')" = workflow
+      - uses: actions/configure-pages@v5
+      - name: Package only public site assets
+        run: |
+          mkdir _site
+          cp index.html app.html privacy.html terms.html styles.css app.css theme.css script.js app.js theme.js navigation.js config.js favicon.svg favicon.ico apple-touch-icon.png robots.txt sitemap.xml _site/
+          echo "$GITHUB_SHA" > _site/revision.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Publish tested frontend
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify published revision
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: node scripts/verify-live.mjs frontend
