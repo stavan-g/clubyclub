@@ -97,13 +97,17 @@ async function withBusy(element, task, label = 'Saving…') {
     element.removeAttribute('aria-busy');
   }
 }
+function resetAccountScroll() {
+  if (location.hash === '#account') window.scrollTo({ top: 0, behavior: 'instant' });
+}
 function renderView(focus = false) {
+  history.scrollRestoration = location.hash === '#account' ? 'manual' : 'auto';
   let view = window.location.hash.slice(1) || 'roles';
   if (!['roles', 'account', 'dashboard', 'profile', 'matches', 'post-role', 'notifications', 'saved', 'moderation'].includes(view)) view = 'roles';
   if (['dashboard', 'profile', 'matches', 'post-role', 'notifications', 'saved', 'moderation'].includes(view) && !state.profile) view = 'account';
   if (view === 'moderation' && !state.profile?.operator) view = 'account';
   if (view === 'post-role' && state.profile?.user_type !== 'club') view = 'dashboard';
-  $$('.workspace-section').forEach((section) => { section.hidden = section.id !== view; });
+  $$('.workspace-section').forEach((section) => { section.hidden = (section.dataset.view || section.id) !== view; });
   $$('[data-view-link]').forEach((link) => {
     if (link.dataset.viewLink === view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -121,6 +125,7 @@ function renderView(focus = false) {
 function goView(view, focus = true) {
   if (location.hash !== '#' + view) history.pushState(null, '', '#' + view);
   renderView(focus);
+  resetAccountScroll();
 }
 function updateAccountUI() {
   const signedIn = Boolean(state.profile);
@@ -211,9 +216,12 @@ async function loadRoles(page = 1) {
   const query = filters.query.trim(), category = filters.category;
   const filtered = Object.entries(filters).some(([key,value]) => value && !(key === 'sort' && value === 'newest'));
   $('[data-clear-search]').hidden = !filtered;
-  const url = new URL(location.href);
-  Object.entries(filters).forEach(([key, value]) => { if (value && !(key === 'sort' && value === 'newest')) url.searchParams.set(key,value); else url.searchParams.delete(key); });
-  url.searchParams.set('page', page); history.replaceState(null, '', url);
+  if (location.hash !== '#account') {
+    const url = new URL(location.href);
+    Object.entries(filters).forEach(([key, value]) => { if (value && !(key === 'sort' && value === 'newest')) url.searchParams.set(key,value); else url.searchParams.delete(key); });
+    url.searchParams.set('page', page);
+    history.replaceState(null, '', url);
+  }
   try {
     const result = await read('roles_list', { ...filters, page });
     if (sequence !== state.rolesRequest) return;
@@ -520,7 +528,11 @@ $('[data-dashboard-feed]').addEventListener('submit', async (event) => {
   }, 'Sending…');
 });
 window.addEventListener('hashchange', () => renderView(true));
-window.addEventListener('popstate', () => renderView());
+window.addEventListener('popstate', () => {
+  renderView();
+  resetAccountScroll();
+});
+window.addEventListener('pageshow', resetAccountScroll);
 window.addEventListener('storage', (event) => {
   if (event.key === 'clubyclub_token' && event.newValue !== state.token) {
     clearSession(true);
