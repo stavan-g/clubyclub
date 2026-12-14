@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="A practical digital survival guide for future LING 100B students.">
+  <title>LING 100B Survival Guide</title>
+  <style>
+    :root {
+      --ink: #16243a;
+      --paper: #f4f1e8;
+      --green: #5f796f;
+      --green-light: #dce5df;
+      --line: rgba(22, 36, 58, 0.2);
+      --max: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 18px;
+      line-height: 1.55;
+    }
+
+    a { color: inherit; }
+
+    button, summary, input { font: inherit; }
+
+    .skip-link {
+      position: absolute;
+      left: 16px;
+      top: -80px;
+      padding: 10px 14px;
+      background: var(--ink);
+      color: var(--paper);
+      z-index: 10;
+    }
+
+    .skip-link:focus { top: 16px; }
+
+    .site-header {
+      border-bottom: 1px solid var(--line);
+      background: rgba(244, 241, 232, 0.96);
+    }
+
+    .header-inner,
+    main,
+    .footer-inner {
+      width: min(calc(100% - 40px), var(--max));
+      margin-inline: auto;
+    }
+
+    .header-inner {
+      min-height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .wordmark {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 0.84rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 0.82rem;
+    }
+
+    .top-nav a {
+      text-decoration-thickness: 1px;
+      text-underline-offset: 5px;
+    }
+
+    .print-button,
+    .primary-link {
+      border: 1px solid var(--ink);
+      border-radius: 4px;
+      background: transparent;
+      color: var(--ink);
+      padding: 10px 15px;
+      cursor: pointer;
+      text-decoration: none;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 0.82rem;
+      font-weight: 700;
+      transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+    }
+
+    .print-button:hover,
+    .primary-link:hover {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .print-button:active,
+    .primary-link:active { transform: translateY(1px); }
+
+    .hero {
+      min-height: 670px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(260px, 0.7fr);
+      gap: 70px;
+      align-items: center;
+      padding: 80px 0 96px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .eyebrow,
+    .section-label,
+    .number,
+    .progress-text {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow,
+    .number { color: var(--green); }
+
+    h1 {
+      max-width: 760px;
+      margin: 16px 0 26px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: clamp(3.6rem, 9vw, 7.2rem);
+      line-height: 0.92;
+      letter-spacing: -0.055em;
+      text-transform: uppercase;
+    }
+
+    .hero-copy {
+      max-width: 660px;
+      margin: 0 0 34px;
+      font-size: clamp(1.08rem, 2vw, 1.35rem);
+    }
+
+    .hero-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .primary-link {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .primary-link:hover {
+      background: var(--green);
+      border-color: var(--green);
+    }
+
+    .course-mark {
+      width: min(290px, 70vw);
+      aspect-ratio: 1;
+      justify-self: end;
+      border: 24px solid var(--green);
+      border-radius: 50%;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      font-family: Arial, Helvetica, sans-serif;
+      color: var(--ink);
+    }
+
+    .course-mark span:first-child {
+      font-size: 0.92rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+    }
+
+    .course-mark span:last-child {
+      font-size: clamp(3.1rem, 7vw, 5.2rem);
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .guide-section { padding: 100px 0; }
+
+    .section-intro {
+      display: grid;
+      grid-template-columns: 0.7fr 1.3fr;
+      gap: 60px;
+      margin-bottom: 54px;
+    }
+
+    h2 {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: clamp(2rem, 5vw, 3.7rem);
+      line-height: 1.05;
+      letter-spacing: -0.035em;
+    }
+
+    .section-intro p { margin: 0; max-width: 640px; }
+
+    .guide-list {
+      border-top: 1px solid var(--ink);
+    }
+
+    details { border-bottom: 1px solid var(--line); }
+
+    summary {
+      list-style: none;
+      display: grid;
+      grid-template-columns: 72px 1fr auto;
+      gap: 22px;
+      align-items: center;
+      min-height: 108px;
+      cursor: pointer;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: clamp(1.1rem, 2.5vw, 1.55rem);
+      font-weight: 800;
+      line-height: 1.2;
+    }
+
+    summary::-webkit-details-marker { display: none; }
+
+    summary::after {
+      content: "+";
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--ink);
+      border-radius: 3px;
+      display: grid;
+      place-items: center;
+      font-size: 1.1rem;
+      font-weight: 400;
+    }
+
+    details[open] summary::after { content: "−"; }
+
+    .answer {
+      max-width: 760px;
+      padding: 0 56px 34px 94px;
+      font-size: 1.08rem;
+    }
+
+    .answer p { margin: 0; }
+
+    .path-section {
+      padding: 92px 0;
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .path-inner {
+      width: min(calc(100% - 40px), var(--max));
+      margin-inline: auto;
+    }
+
+    .path-section h2 { max-width: 700px; }
+
+    .path-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      margin-top: 54px;
+      border-top: 1px solid rgba(244, 241, 232, 0.45);
+    }
+
+    .path-step {
+      min-height: 220px;
+      padding: 30px 30px 30px 0;
+      border-right: 1px solid rgba(244, 241, 232, 0.24);
+    }
+
+    .path-step + .path-step { padding-left: 30px; }
+    .path-step:last-child { border-right: 0; }
+
+    .path-step strong {
+      display: block;
+      margin: 16px 0 12px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 1.3rem;
+    }
+
+    .path-step p { margin: 0; color: rgba(244, 241, 232, 0.8); }
+
+    .checklist-section {
+      padding: 100px 0 120px;
+    }
+
+    .checklist-layout {
+      display: grid;
+      grid-template-columns: 0.85fr 1.15fr;
+      gap: 80px;
+      align-items: start;
+    }
+
+    .checklist-copy p { max-width: 480px; }
+
+    .checklist {
+      background: var(--green-light);
+      border: 1px solid var(--green);
+      border-radius: 6px;
+      padding: 12px 30px 24px;
+    }
+
+    .check-row {
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      gap: 14px;
+      align-items: start;
+      padding: 20px 0;
+      border-bottom: 1px solid rgba(22, 36, 58, 0.16);
+      cursor: pointer;
+    }
+
+    .check-row:last-of-type { border-bottom: 0; }
+
+    .check-row input {
+      width: 20px;
+      height: 20px;
+      margin: 4px 0 0;
+      accent-color: var(--green);
+    }
+
+    .progress-text {
+      margin: 14px 0 0;
+      color: var(--green);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+    }
+
+    .footer-inner {
+      min-height: 90px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 0.78rem;
+    }
+
+    :focus-visible {
+      outline: 3px solid var(--green);
+      outline-offset: 4px;
+    }
+
+    @media (max-width: 780px) {
+      .top-nav a { display: none; }
+      .hero {
+        min-height: auto;
+        grid-template-columns: 1fr;
+        gap: 54px;
+        padding: 62px 0 74px;
+      }
+      .course-mark { justify-self: start; width: 210px; border-width: 18px; }
+      .section-intro,
+      .checklist-layout { grid-template-columns: 1fr; gap: 24px; }
+      .guide-section,
+      .checklist-section { padding: 72px 0; }
+      summary { grid-template-columns: 52px 1fr auto; gap: 12px; }
+      .answer { padding-left: 64px; padding-right: 10px; }
+      .path-grid { grid-template-columns: 1fr; }
+      .path-step,
+      .path-step + .path-step {
+        min-height: auto;
+        padding: 26px 0;
+        border-right: 0;
+        border-bottom: 1px solid rgba(244, 241, 232, 0.24);
+      }
+      .path-step:last-child { border-bottom: 0; }
+      .footer-inner { align-items: flex-start; flex-direction: column; padding: 28px 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
+
+    @media print {
+      .site-header,
+      .hero-actions,
+      .checklist-section,
+      footer { display: none; }
+      body { font-size: 12pt; }
+      .hero { min-height: auto; padding: 30px 0; }
+      .course-mark { width: 150px; border-width: 12px; }
+      .guide-section { padding: 30px 0; }
+      details { break-inside: avoid; }
+      details > .answer { display: block; }
+      summary::after { display: none; }
+      .path-section { padding: 30px 0; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to the guide</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="wordmark">LING 100B Survival Guide</div>
+      <nav class="top-nav" aria-label="Guide navigation">
+        <a href="#guide">Six essentials</a>
+        <a href="#writing-path">Writing path</a>
+        <a href="#checklist">Checklist</a>
+        <button class="print-button" type="button" onclick="window.print()">Print guide</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <div class="eyebrow">For future multilingual college writers</div>
+        <h1 id="hero-title">Survival<br>Guide</h1>
+        <p class="hero-copy">LING 100B helps you read closely, connect sources, and build an academic voice you can use across your SDSU classes. This guide shows what matters before you begin.</p>
+        <div class="hero-actions">
+          <a class="primary-link" href="#guide">Explore the guide</a>
+          <a class="print-button" href="#writing-path">See the writing path</a>
+        </div>
+      </div>
+      <div class="course-mark" aria-label="LING 100B">
+        <span>LING</span>
+        <span>100B</span>
+      </div>
+    </section>
+
+    <section class="guide-section" id="guide" aria-labelledby="guide-title">
+      <div class="section-intro">
+        <div>
+          <div class="section-label">Six essentials</div>
+          <h2 id="guide-title">What future students should know</h2>
+        </div>
+        <p>The course becomes easier when you understand how the assignments, support, and class policies work together. Open each section for practical advice.</p>
+      </div>
+
+      <div class="guide-list">
+        <details open>
+          <summary><span class="number">01</span><span>What you will learn</span></summary>
+          <div class="answer"><p>Read college-level texts with purpose, connect ideas across sources, and write clear academic arguments. You will practice summary, paraphrase, quotation, citation, synthesis, and an academic voice that works beyond this class.</p></div>
+        </details>
+        <details>
+          <summary><span class="number">02</span><span>Details not to miss</span></summary>
+          <div class="answer"><p>Check Canvas often because assignments can be added during the week. Submit .doc, .docx, or .pdf files, complete all three required Mentor visits before revised papers, and request a major-assignment extension before the deadline.</p></div>
+        </details>
+        <details>
+          <summary><span class="number">03</span><span>What I wish I knew earlier</span></summary>
+          <div class="answer"><p>The major papers are built in stages. Brainstorms, outlines, synthesis paragraphs, drafts, peer edits, and reflections all prepare you for the final submission. Starting each step early makes the course much less stressful.</p></div>
+        </details>
+        <details>
+          <summary><span class="number">04</span><span>Skills that matter</span></summary>
+          <div class="answer"><p>Stay organized, read closely, and explain how evidence supports your point. Strong writing comes from revision, not perfection on the first try. Use office hours and Mentor meetings whenever you feel stuck.</p></div>
+        </details>
+        <details>
+          <summary><span class="number">05</span><span>Why the class is worthwhile</span></summary>
+          <div class="answer"><p>LING 100B is designed for multilingual students. The course gives you structured practice, feedback, and individual support while helping you develop your own academic voice for future SDSU assignments.</p></div>
+        </details>
+        <details>
+          <summary><span class="number">06</span><span>The challenge and how to handle it</span></summary>
+          <div class="answer"><p>Connecting several sources while keeping your own purpose clear can be difficult at first. Attend class, keep up with smaller assignments, check Canvas, and ask for help before falling behind.</p></div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <section class="path-section" id="writing-path" aria-labelledby="path-title">
+    <div class="path-inner">
+      <div class="section-label">The writing path</div>
+      <h2 id="path-title">Each paper prepares you for the next one</h2>
+      <div class="path-grid">
+        <article class="path-step">
+          <span class="number">Step 01</span>
+          <strong>Response Paper</strong>
+          <p>Practice reading carefully and responding to a college-level text with a clear purpose.</p>
+        </article>
+        <article class="path-step">
+          <span class="number">Step 02</span>
+          <strong>Exploratory Synthesis</strong>
+          <p>Connect ideas from multiple sources and show how the readings relate to one another.</p>
+        </article>
+        <article class="path-step">
+          <span class="number">Step 03</span>
+          <strong>Argument Synthesis</strong>
+          <p>Develop your own position and support it by integrating evidence from several sources.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="checklist-section" id="checklist" aria-labelledby="checklist-title">
+    <div class="header-inner checklist-layout">
+      <div class="checklist-copy">
+        <div class="section-label">Personal checklist</div>
+        <h2 id="checklist-title">Build habits that make the class manageable</h2>
+        <p>Your selections stay in this browser, so you can return to the guide and keep track of the habits you want to practice.</p>
+      </div>
+      <div class="checklist" aria-describedby="progress">
+        <label class="check-row"><input type="checkbox" data-check="canvas"><span>Check Canvas regularly for new pages and assignments.</span></label>
+        <label class="check-row"><input type="checkbox" data-check="mentor"><span>Schedule required Mentor visits before revised papers are submitted.</span></label>
+        <label class="check-row"><input type="checkbox" data-check="drafting"><span>Use each brainstorming, drafting, and peer-review step.</span></label>
+        <label class="check-row"><input type="checkbox" data-check="help"><span>Ask for help or an extension before a deadline.</span></label>
+        <p class="progress-text" id="progress" aria-live="polite">0 of 4 habits selected</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="footer-inner">
+      <span>LING 100B: English Composition for Multilingual Students II</span>
+      <span>A digital survival guide for future students</span>
+    </div>
+  </footer>
+
+  <script>
+    const checks = [...document.querySelectorAll('[data-check]')];
+    const progress = document.getElementById('progress');
+    const storageKey = 'ling100b-survival-checklist';
+
+    function updateProgress() {
+      const selected = checks.filter((item) => item.checked).length;
+      progress.textContent = `${selected} of ${checks.length} habits selected`;
+      const state = Object.fromEntries(checks.map((item) => [item.dataset.check, item.checked]));
+      localStorage.setItem(storageKey, JSON.stringify(state));
+    }
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      checks.forEach((item) => { item.checked = Boolean(saved[item.dataset.check]); });
+    } catch (error) {
+      localStorage.removeItem(storageKey);
+    }
+
+    checks.forEach((item) => item.addEventListener('change', updateProgress));
+    updateProgress();
+  </script>
+</body>
+</html>
