@@ -94,6 +94,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html app.html privacy.html terms.html styles.css app.css theme.css script.js app.js theme.js navigation.js config.js favicon.svg favicon.ico apple-touch-icon.png robots.txt sitemap.xml _site/
+          cp -R ling100b-survival-guide _site/
           echo "$GITHUB_SHA" > _site/revision.txt
       - uses: actions/upload-pages-artifact@v3
         with:
